@@ -239,6 +239,7 @@
       }, 1000);
       return;
     }
+    estado('relEstadoApagar', 'A apagar prints do Drive…');
     if (!confirm('Apagar todos os prints da pasta OTs - prints?')) return;
     estado('relEstadoApagar', 'A apagar prints do Drive…');
     var qPastas = encodeURIComponent("name='OTs - prints' and mimeType='application/vnd.google-apps.folder' and trashed=false");
@@ -313,8 +314,8 @@
       var qtd = (linha.match(/\((\d+)\)\s*$/) || [])[1] || '1';
       var cat = categoriaEquipamento(linha);
       var serial = ((linhas[i + 1] || '').match(/\b[A-Z]{2,}[A-Z0-9]{6,}\b/) || [])[0] || '';
-      if (cat && serial) { equipamentos.push(cat + ' — ' + serial + ' (' + qtd + ')'); i++; }
-      else if (/^\d{5,}\b/.test(linha) || /mando|control remoto/i.test(linha)) materiais.push(linha);
+      if (cat && serial) { equipamentos.push(serial); i++; }
+      else if (/^\d{5,}\b/.test(linha) || /mando|control remoto/i.test(linha)) materiais.push(linha.replace(/\s*\(\d+\)\s*$/, ''));
     }
     return { equipamentos: equipamentos, materiais: materiais };
   }
