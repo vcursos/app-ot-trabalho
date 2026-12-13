@@ -228,7 +228,17 @@
   }
 
   function apagarPrints() {
-    if (!tokenDrive()) return estado('relEstadoApagar', 'Liga primeiro o Google Drive.', true);
+    if (!tokenDrive()) {
+      estado('relEstadoApagar', 'A ligar o Drive para apagar…');
+      ligarDrive();
+      var tentativas = 0;
+      var iv = setInterval(function () {
+        tentativas++;
+        if (tokenDrive()) { clearInterval(iv); apagarPrints(); }
+        else if (tentativas > 60) clearInterval(iv);
+      }, 1000);
+      return;
+    }
     if (!confirm('Apagar todos os prints da pasta OTs - prints?')) return;
     garantirPasta().then(function (id) {
       var q = encodeURIComponent("'" + id + "' in parents and trashed=false");
@@ -413,29 +423,6 @@
   }
   function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    if (true) {
-      var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
-      var derivados = ordens.filter(function (o) {
-        return (o.equipamentos && o.equipamentos.length) || (o.materiaisUsados && o.materiaisUsados.length);
-      }).map(function (o) {
-        return { dataPrint: '', dataOrdem: o.data ? String(o.data).slice(0, 10).split('-').reverse().join('/') : '',
-          ot: o.numeroOT, tipo: o.tipoTrabalho === 'avaria' ? 'Avaria' : 'Instalação', equipamentos: (o.equipamentos || []).map(limparEquipamento).join('\n') || '—',
-          materiais: (o.materiaisUsados || []).map(function (m) {
-          return typeof m === 'string' ? m : (m.nome || '') +
-            (m.quantidade ? ' (' + m.quantidade + ')' : '') +
-            (m.seriais && m.seriais.length ? ' — ' + m.seriais.join(', ') : '');
-        }).join('\n') || '—' };
-      });
-      localStorage.setItem('controlePrintsReconstruido', '1');
-      var apagados = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
-      var existentes = {};
-      guardados.forEach(function (r) { existentes[String(r.ot).toUpperCase()] = true; });
-      derivados.forEach(function (r) {
-        if (!existentes[String(r.ot).toUpperCase()] &&
-            apagados.indexOf(String(r.ot).toUpperCase()) < 0) guardados.push(r);
-      });
-      if (guardados.length) localStorage.setItem('controlePrints', JSON.stringify(guardados));
-    }
     guardados.forEach(function (r) {
       r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
       r.dataPrint = String(r.dataPrint || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
