@@ -458,7 +458,7 @@
       return (m ? m[2] + '-' + m[1] : 'sem-data') === mesSel;
     });
     modal.innerHTML = '<div style="background:#fff;border-radius:14px;padding:14px;max-width:640px;margin:16px auto;font-size:14px">' +
-      '<p>📅 Mês <select id="relMes">' + meses.map(function (m) {
+      '<p style="font-size:18px;font-weight:700">📅 Mês <select id="relMes" style="font-size:19px;padding:12px 16px;border-radius:10px;width:60%">' + meses.map(function (m) {
         return '<option value="' + m + '"' + (m === mesSel ? ' selected' : '') + '>' + m + '</option>';
       }).join('') + '</select> <button id="relApagarMes">🗑️ Apagar todos deste mês</button></p>' +
       '<h3>Relatórios guardados (' + visiveis.length + ')</h3>' +
