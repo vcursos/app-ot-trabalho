@@ -362,7 +362,7 @@
     ficheiros.forEach(function (ficheiro, i) {
       cadeia = cadeia.then(function () {
         estado('relEstado', 'A processar print ' + (i + 1) + ' de ' + ficheiros.length + '…');
-        var subir = tokenDrive() ? subirParaDrive(ficheiro) : Promise.resolve();
+        var subir = tokenDrive() ? subirParaDrive(ficheiro).catch(function () {}) : Promise.resolve();
         return subir.then(function () {
           return window.Tesseract.recognize(ficheiro, 'spa');
         }).then(function (res) {
@@ -437,9 +437,9 @@
         '<div style="font-size:19px;font-weight:800">OT ' + (r.ot || '—') + (r.tipo ? ' · ' + r.tipo : '') + '</div>' +
         '<div>📅 Print: <strong>' + r.dataPrint + '</strong> · Ordem: <strong>' + (r.dataOrdem || '—') + '</strong></div>' +
         '<div style="margin-top:8px">📦 <strong>Equipamentos</strong><br>' +
-        (r.equipamentos.length ? r.equipamentos.join('<br>') : '—') + '</div>' +
+        (r.equipamentos.length ? r.equipamentos.map(limparEquipamento).join('<br>') : '—') + '</div>' +
         '<div style="margin-top:8px">🧰 <strong>Materiais</strong><br>' +
-        (r.materiais.length ? r.materiais.join('<br>') : '—') + '</div></div>';
+        (r.materiais.length ? r.materiais.map(function (m) { return String(m).replace(/\s*\(\d+\)\s*$/, ''); }).join('<br>') : '—') + '</div></div>';
     }).join('') || '<p>Ainda sem prints lidos.</p>';
   }
   function guardadosAtuais() {
