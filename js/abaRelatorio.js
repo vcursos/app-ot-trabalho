@@ -4,7 +4,19 @@
   'use strict';
 
   var driveToken = null;
-  function tokenDrive() { driveToken = sessionStorage.getItem('driveToken') || driveToken; return driveToken; }
+  function tokenDrive() {
+    if (!driveToken) {
+      try {
+        var salvo = JSON.parse(localStorage.getItem('driveToken') || 'null');
+        if (salvo && salvo.exp > Date.now()) driveToken = salvo.token;
+      } catch (e) {}
+    }
+    return driveToken;
+  }
+  function guardarTokenDrive(token) {
+    driveToken = token;
+    localStorage.setItem('driveToken', JSON.stringify({ token: token, exp: Date.now() + 55 * 60 * 1000 }));
+  }
   var pastaId = null;
   var registos = [];
 
@@ -149,7 +161,7 @@
         estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta no teu Drive.');
       }).catch(function (e) {
         clearInterval(window._ivDrive);
-        sessionStorage.removeItem('driveToken'); driveToken = null; pastaId = null;
+        localStorage.removeItem('driveToken'); driveToken = null; pastaId = null;
         estado('relEstadoDrive', 'Não consegui criar a pasta: ' + e.message, true);
         btn.disabled = false; btn.textContent = '🔐 Ligar Google Drive';
       });
@@ -177,7 +189,7 @@
       return mods[1].signInWithPopup(mods[1].getAuth(app), provider)
         .then(function (res) {
           driveToken = mods[1].GoogleAuthProvider.credentialFromResult(res).accessToken;
-          sessionStorage.setItem('driveToken', driveToken);
+          guardarTokenDrive(driveToken);
           return garantirPasta();
         });
     }).then(function () {
@@ -352,10 +364,61 @@
   }
   function mostrarHistorico() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    var texto = guardados.length ? guardados.map(function (r) {
-      return 'OT ' + r.ot + ' · ' + r.dataOrdem + '\nEquipamentos: ' + r.equipamentos + '\nMateriais: ' + r.materiais;
-    }).join('\n\n') : 'Ainda não há relatórios guardados.';
-    alert('Relatórios guardados (' + guardados.length + ')\n\n' + texto);
+    var antigo = el('relModalHistorico');
+    if (antigo) antigo.remove();
+    var modal = document.createElement('div');
+    modal.id = 'relModalHistorico';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;overflow:auto;padding:16px';
+    modal.innerHTML = '<div style="background:#fff;border-radius:14px;padding:16px;max-width:640px;margin:24px auto">' +
+      '<h3>Relatórios guardados (' + guardados.length + ')</h3>' +
+      (guardados.map(function (r, i) {
+        return '<div style="border:1px solid #d7dee5;border-radius:10px;padding:12px;margin:10px 0">' +
+          '<strong>OT ' + r.ot + '</strong> · ' + (r.tipo || '') + '<br>' +
+          'Print: ' + r.dataPrint + ' · Ordem: ' + r.dataOrdem + '<br>' +
+          'Equipamentos: ' + String(r.equipamentos).replace(/\n/g, '<br>') + '<br>' +
+          'Materiais: ' + String(r.materiais).replace(/\n/g, '<br>') + '<br>' +
+          '<button data-editar="' + i + '">✏️ Editar</button> ' +
+          '<button data-apagar="' + i + '">🗑️ Apagar</button></div>';
+      }).join('') || '<p>Ainda não há relatórios guardados.</p>') +
+      '<p><button id="relAdicionarManual">➕ Adicionar manual</button> ' +
+      '<button id="relFecharHistorico">Fechar</button></p></div>';
+    document.body.appendChild(modal);
+    function salvarLista() {
+      localStorage.setItem('controlePrints', JSON.stringify(guardados));
+      localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
+      modal.remove(); mostrarHistorico();
+    }
+    modal.querySelector('#relFecharHistorico').addEventListener('click', function () { modal.remove(); });
+    modal.querySelector('#relAdicionarManual').addEventListener('click', function () {
+      var ot = prompt('Número da OT:'); if (!ot) return;
+      guardados.push({
+        dataPrint: prompt('Data do print (DD/MM/AAAA):', '') || '',
+        dataOrdem: prompt('Data na ordem (DD/MM/AAAA):', '') || '',
+        ot: ot, tipo: prompt('Tipo (Instalação/Avaria):', '') || '',
+        equipamentos: prompt('Equipamentos (serial):', '') || '—',
+        materiais: prompt('Materiais:', '') || '—',
+        guardadoEm: new Date().toISOString()
+      });
+      salvarLista();
+    });
+    modal.querySelectorAll('[data-apagar]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!confirm('Apagar este relatório guardado?')) return;
+        guardados.splice(parseInt(btn.getAttribute('data-apagar'), 10), 1);
+        salvarLista();
+      });
+    });
+    modal.querySelectorAll('[data-editar]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var r = guardados[parseInt(btn.getAttribute('data-editar'), 10)];
+        r.ot = prompt('Número da OT:', r.ot) || r.ot;
+        r.tipo = prompt('Tipo:', r.tipo || '') || r.tipo;
+        r.dataOrdem = prompt('Data na ordem:', r.dataOrdem || '') || r.dataOrdem;
+        r.equipamentos = prompt('Equipamentos (serial):', r.equipamentos || '') || r.equipamentos;
+        r.materiais = prompt('Materiais:', r.materiais || '') || r.materiais;
+        salvarLista();
+      });
+    });
   }
 
   function lerTabela() {
@@ -428,12 +491,15 @@
     var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
     var importadas = 0, duplicadas = 0, debitados = 0;
     linhas.forEach(function (l) {
+      var jaRelatorio = guardados.some(function (g) { return normOT(g.ot) === normOT(l[2]); });
       var existente = ordens.find(function (o) { return otDuplicada(l[2], [o]); });
       if (existente) {
         // OT já criada: completa só o que falta (equipamentos/materiais)
         existente.equipamentos = unirUnicos(existente.equipamentos, l[4]);
         existente.materiaisUsados = unirMateriais(existente.materiaisUsados, l[5]);
         existente.observacoes = ((existente.observacoes || '') + ' Equipamentos/materiais do print ' + l[0] + ': ' + l[4] + ' | ' + l[5]).trim();
+        var reg = guardados.find(function (g) { return normOT(g.ot) === normOT(l[2]); });
+        if (reg) { reg.equipamentos = l[4]; reg.materiais = l[5]; }
         duplicadas++; return;
       }
       guardados.push({
@@ -460,6 +526,8 @@
     });
     localStorage.setItem('controlePrints', JSON.stringify(guardados));
     localStorage.setItem('ordensTrabalho', JSON.stringify(ordens));
+    localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
+    if (typeof window.salvarAgora === 'function') { try { window.salvarAgora(); } catch (e) {} }
     estado('relEstadoGuardar',
       'Importadas para Ordens de Trabalho: ' + importadas +
       (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
