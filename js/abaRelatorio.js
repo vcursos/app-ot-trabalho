@@ -156,6 +156,13 @@
 
   function verificarDrive() {
     var btn = el('relBtnDrive'); if (!btn) return;
+    if (localStorage.getItem('driveLigado') || localStorage.getItem('drivePastaPrintsId')) {
+      btn.textContent = '✅ Drive ligado';
+      btn.disabled = true;
+      estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta.');
+      if (tokenDrive()) garantirPasta().catch(function () {});
+      return;
+    }
     if (!tokenDrive() && localStorage.getItem('__syncSessionUid')) {
       btn.disabled = false;
       btn.textContent = '🔐 Ligar Google Drive';
@@ -202,6 +209,9 @@
           return garantirPasta();
         });
     }).then(function () {
+      localStorage.setItem('driveLigado', '1');
+      var btn = el('relBtnDrive');
+      if (btn) { btn.textContent = '✅ Drive ligado'; btn.disabled = true; }
       estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta.');
     }).catch(function (e) {
       estado('relEstadoDrive', 'Não foi possível ligar o Drive: ' + e.message, true);
