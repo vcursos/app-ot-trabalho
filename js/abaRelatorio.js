@@ -3,7 +3,8 @@
 (function () {
   'use strict';
 
-  var driveToken = sessionStorage.getItem('driveToken') || null;
+  var driveToken = null;
+  function tokenDrive() { driveToken = sessionStorage.getItem('driveToken') || driveToken; return driveToken; }
   var pastaId = null;
   var registos = [];
 
@@ -52,7 +53,7 @@
       '<tr><td colspan="6">Ainda sem prints lidos.</td></tr>' +
       '</tbody></table></div>' +
       '<p><button id="relBtnGuardar" type="button">Guardar no relatório</button> ' +
-      '<button id="relBtnCsv" type="button" class="btn-secondary">Baixar documento (CSV)</button></p>' +
+      '<button id="relBtnCsv" type="button" class="btn-secondary">Baixar documento do relatório</button></p>' +
       '<p id="relEstadoGuardar"></p>' +
       '<h3>3. Fim do mês</h3>' +
       '<p>Apaga os prints da pasta OTs - prints no Drive. O relatório guardado fica.</p>' +
@@ -69,7 +70,7 @@
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnApagar').addEventListener('click', apagarPrints);
-    if (driveToken) estado('relEstadoDrive', 'Drive ligado automaticamente com o teu login Google.');
+    verificarDrive(); setInterval(verificarDrive, 3000);
   }
 
   function mostrarRelatorio() {
@@ -104,6 +105,21 @@
       });
   }
 
+  function verificarDrive() {
+    var btn = el('relBtnDrive'); if (!btn) return;
+    if (tokenDrive()) {
+      btn.textContent = '✅ Drive ligado';
+      btn.disabled = true;
+      estado('relEstadoDrive', 'Drive ligado com o teu login Google. A criar/verificar a pasta OTs - prints…');
+      garantirPasta().then(function () {
+        estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta no teu Drive.');
+      }).catch(function () {
+        estado('relEstadoDrive', 'Drive ligado, mas não consegui criar a pasta. Toca em Ligar Google Drive de novo.', true);
+        btn.disabled = false; btn.textContent = '🔐 Ligar Google Drive';
+      });
+    }
+  }
+
   function ligarDrive() {
     Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
@@ -125,6 +141,7 @@
       return mods[1].signInWithPopup(mods[1].getAuth(app), provider)
         .then(function (res) {
           driveToken = mods[1].GoogleAuthProvider.credentialFromResult(res).accessToken;
+          sessionStorage.setItem('driveToken', driveToken);
           return garantirPasta();
         });
     }).then(function () {
@@ -144,7 +161,7 @@
   }
 
   function apagarPrints() {
-    if (!driveToken) return estado('relEstadoApagar', 'Liga primeiro o Google Drive.', true);
+    if (!tokenDrive()) return estado('relEstadoApagar', 'Liga primeiro o Google Drive.', true);
     if (!confirm('Apagar todos os prints da pasta OTs - prints?')) return;
     garantirPasta().then(function (id) {
       var q = encodeURIComponent("'" + id + "' in parents and trashed=false");
@@ -224,7 +241,7 @@
     ficheiros.forEach(function (ficheiro, i) {
       cadeia = cadeia.then(function () {
         estado('relEstado', 'A processar print ' + (i + 1) + ' de ' + ficheiros.length + '…');
-        var subir = driveToken ? subirParaDrive(ficheiro) : Promise.resolve();
+        var subir = tokenDrive() ? subirParaDrive(ficheiro) : Promise.resolve();
         return subir.then(function () {
           return window.Tesseract.recognize(ficheiro, 'spa');
         }).then(function (res) {
@@ -246,7 +263,7 @@
     });
     cadeia.then(function () {
       mostrar();
-      estado('relEstado', driveToken
+      estado('relEstado', tokenDrive()
         ? 'Prints enviados para o Drive e lidos. Confere abaixo.'
         : 'Prints lidos (Drive não ligado, não subiram). Confere abaixo.');
     }).catch(function (e) { estado('relEstado', 'Erro: ' + e.message, true); });
@@ -311,7 +328,15 @@
     var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
     var importadas = 0, duplicadas = 0, debitados = 0;
     linhas.forEach(function (l) {
-      if (otDuplicada(l[2], ordens) || otDuplicada(l[2], guardados)) { duplicadas++; return; }
+      var existente = ordens.find(function (o) { return otDuplicada(l[2], [o]); });
+      if (existente) {
+        // OT já criada: completa só o que falta (equipamentos/materiais)
+        if ((!existente.equipamentos || !existente.equipamentos.length) && l[4] && l[4] !== '—')
+          existente.equipamentos = l[4].split('\n');
+        if ((!existente.materiaisUsados || !existente.materiaisUsados.length) && l[5] && l[5] !== '—')
+          existente.materiaisUsados = l[5].split('\n');
+        duplicadas++; return;
+      }
       guardados.push({
         dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
         equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString()
@@ -340,21 +365,33 @@
       'Importadas para Ordens de Trabalho: ' + importadas +
       (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
-      '. Agora abre cada OT e confirma o valor do serviço e adicionais (estão a zero, pendentes).');
-    if (typeof window.atualizarTabela === 'function') window.atualizarTabela();
+      '. A atualizar o app para mostrar em Ordens de Trabalho… depois confirma o valor do serviço e adicionais (estão a zero, pendentes).');
+    setTimeout(function () { location.reload(); }, 2500);
   }
 
   function baixarCsv() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    var cab = 'Data do print;Data na ordem;Nº OT;Tipo;Equipamentos (serial);Materiais instalados';
-    var corpo = guardados.map(function (r) {
-      return [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais]
-        .map(function (v) { return '"' + String(v || '').replace(/"/g, '""') + '"'; }).join(';');
+    var atuais = lerTabela().map(function (l) {
+      return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
     });
-    var blob = new Blob(['\ufeff' + [cab].concat(corpo).join('\n')], { type: 'text/csv;charset=utf-8' });
+    var linhas = guardados.concat(atuais.filter(function (a) {
+      return !guardados.some(function (g) { return normOT(g.ot) === normOT(a.ot) && g.dataPrint === a.dataPrint; });
+    }));
+    if (!linhas.length) return estado('relEstadoGuardar', 'Ainda não há OTs lidas para gerar o documento.', true);
+    function esc(v) { return String(v || '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>'); }
+    var html = '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8">' +
+      '<style>table{border-collapse:collapse;font-family:Calibri,Arial}th{background:#f97316;color:#fff;padding:8px;border:1px solid #999}td{padding:8px;border:1px solid #999;vertical-align:top}h2{font-family:Calibri,Arial}</style></head><body>' +
+      '<h2>Controle de OTs fechadas</h2><table><thead><tr>' +
+      '<th>Data do print (fechamento)</th><th>Data na ordem</th><th>Nº OT</th><th>Tipo</th>' +
+      '<th>Equipamentos (serial)</th><th>Materiais instalados</th></tr></thead><tbody>' +
+      linhas.map(function (r) {
+        return '<tr><td>' + esc(r.dataPrint) + '</td><td>' + esc(r.dataOrdem) + '</td><td>' + esc(r.ot) +
+          '</td><td>' + esc(r.tipo) + '</td><td>' + esc(r.equipamentos) + '</td><td>' + esc(r.materiais) + '</td></tr>';
+      }).join('') + '</tbody></table></body></html>';
+    var blob = new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'relatorio-ots.csv';
+    a.download = 'controle-ots-fechadas.xls';
     a.click();
     URL.revokeObjectURL(a.href);
   }
