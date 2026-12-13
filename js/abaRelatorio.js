@@ -184,7 +184,10 @@
     }
   }
 
+  var _ligandoDrive = false;
   function ligarDrive() {
+    if (_ligandoDrive) return;
+    _ligandoDrive = true;
     Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js')
@@ -209,12 +212,14 @@
           return garantirPasta();
         });
     }).then(function () {
-      localStorage.setItem('driveLigado', '1');
+      _ligandoDrive = false; localStorage.setItem('driveLigado', '1');
       var btn = el('relBtnDrive');
       if (btn) { btn.textContent = '✅ Drive ligado'; btn.disabled = true; }
       estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta.');
     }).catch(function (e) {
-      estado('relEstadoDrive', 'Não foi possível ligar o Drive: ' + e.message, true);
+      _ligandoDrive = false;
+      if (!/cancelled-popup|popup-closed/.test(e.message))
+        estado('relEstadoDrive', 'Não foi possível ligar o Drive: ' + e.message, true);
     });
   }
 
