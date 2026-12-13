@@ -393,7 +393,7 @@
 
   var TRADUCOES = {
     es: { 'Ordens de Trabalho': 'Órdenes de Trabajo', 'Logística Diária': 'Logística Diaria',
-      'Almoxarifado': 'Almacén', 'Análise': 'Análisis', 'Relatório': 'Informe',
+      'Almoxarifado': 'Almacén', 'Análise': 'Análisis', 'Comparação de Ordens por Mês':'Comparación de Órdenes por Mes', 'Comparação Mensal':'Comparación Mensual', 'Diferença':'Diferencia', 'Valor':'Valor', 'Mês':'Mes', 'Limpar':'Limpiar', 'Comparar Meses':'Comparar Meses', 'Relatório': 'Informe',
       'Guardar no relatório': 'Guardar en el informe', 'Baixar Excel': 'Descargar Excel',
       'Baixar PDF': 'Descargar PDF', 'Ver relatórios guardados': 'Ver informes guardados',
       'Enviar e ler prints': 'Enviar y leer capturas', 'Tocar para escolher os prints': 'Tocar para elegir las capturas',
@@ -416,7 +416,7 @@
       if (!no._original) no._original = no.textContent;
       var texto = no._original;
       Object.keys(mapa).forEach(function (pt) { texto = texto.split(pt).join(mapa[pt]); });
-      if (moeda !== '€') texto = texto.split('€').join(moeda).split('R$').join(moeda);
+      texto = texto.split('€').join(moeda).split('R$').join(moeda);
       if (texto !== no.textContent) no.textContent = texto;
     });
   }
