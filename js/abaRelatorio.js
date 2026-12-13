@@ -49,8 +49,6 @@
       '<p>Envia os prints da OT fechada e dos materiais. Eles sobem para a pasta ' +
       '<strong>OTs - prints</strong> no teu Google Drive, o app lê os dados e monta o relatório. ' +
       'No fim do mês podes apagar os prints da pasta para renovar.</p>' +
-      '<p><button id="relBtnDrive" type="button" class="btn-secondary">🔐 Ligar Google Drive</button></p>' +
-      '<p id="relEstadoDrive">Drive ainda não ligado.</p>' +
       '<h3>1. Escolher prints</h3>' +
       '<p>Seleciona os prints na ordem: OT, materiais, OT, materiais…</p>' +
       '<label for="relFicheiros" style="display:block;border:3px dashed #f97316;border-radius:14px;padding:28px 12px;text-align:center;font-size:20px;font-weight:700;cursor:pointer;background:#fff7ed">📸 Tocar para escolher os prints</label>' +
@@ -64,18 +62,13 @@
       '<button id="relBtnPdf" type="button" class="btn-secondary" style="flex:1;padding:14px">📄 Baixar PDF</button></p>' +
       '<p><button id="relBtnHistorico" type="button" class="btn-secondary" style="width:100%;padding:14px">👁️ Ver relatórios guardados</button></p>' +
       '<p id="relEstadoGuardar"></p>' +
-      '<h3>3. Fim do mês</h3>' +
-      '<p>Apaga os prints da pasta OTs - prints no Drive. O relatório guardado fica.</p>' +
-      '<p><button id="relBtnApagar" type="button" class="btn-secondary">Apagar prints do Drive</button></p>' +
-      '<p id="relEstadoApagar"></p>' +
       '</section>';
 
     var primeira = document.querySelector('.tab-content');
     if (primeira && primeira.parentNode) primeira.parentNode.appendChild(aba);
     else document.body.appendChild(aba);
 
-    el('relBtnDrive').addEventListener('click', ligarDrive);
-    el('relBtnProcessar').addEventListener('click', processar);
+        el('relBtnProcessar').addEventListener('click', processar);
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnPdf').addEventListener('click', baixarPdf);
@@ -89,8 +82,7 @@
       localStorage.setItem('appMoeda', this.value); aplicarIdiomaMoeda();
     });
     aplicarIdiomaMoeda();
-    el('relBtnApagar').addEventListener('click', apagarPrints);
-    verificarDrive(); window._ivDrive = setInterval(verificarDrive, 3000);
+        
   }
 
   function mostrarRelatorio() {
@@ -362,7 +354,7 @@
     ficheiros.forEach(function (ficheiro, i) {
       cadeia = cadeia.then(function () {
         estado('relEstado', 'A processar print ' + (i + 1) + ' de ' + ficheiros.length + '…');
-        var subir = tokenDrive() ? subirParaDrive(ficheiro) : Promise.resolve();
+        var subir = Promise.resolve();
         return subir.then(function () {
           return window.Tesseract.recognize(ficheiro, 'spa');
         }).then(function (res) {
@@ -395,9 +387,8 @@
     });
     cadeia.then(function () {
       mostrar();
-      estado('relEstado', tokenDrive()
-        ? 'Prints enviados para o Drive e lidos. Confere abaixo.'
-        : 'Prints lidos (Drive não ligado, não subiram). Confere abaixo.');
+      estado('relEstado', 'Prints lidos e registados no app. PDF/Excel prontos abaixo.');
+      guardar();
     }).catch(function (e) { estado('relEstado', 'Erro: ' + e.message, true); });
   }
 
@@ -437,9 +428,9 @@
         '<div style="font-size:19px;font-weight:800">OT ' + (r.ot || '—') + (r.tipo ? ' · ' + r.tipo : '') + '</div>' +
         '<div>📅 Print: <strong>' + r.dataPrint + '</strong> · Ordem: <strong>' + (r.dataOrdem || '—') + '</strong></div>' +
         '<div style="margin-top:8px">📦 <strong>Equipamentos</strong><br>' +
-        (r.equipamentos.length ? r.equipamentos.join('<br>') : '—') + '</div>' +
+        (r.equipamentos.length ? r.equipamentos.map(limparEquipamento).join('<br>') : '—') + '</div>' +
         '<div style="margin-top:8px">🧰 <strong>Materiais</strong><br>' +
-        (r.materiais.length ? r.materiais.join('<br>') : '—') + '</div></div>';
+        (r.materiais.length ? r.materiais.map(function (m) { return String(m).replace(/\s*\(\d+\)\s*$/, ''); }).join('<br>') : '—') + '</div></div>';
     }).join('') || '<p>Ainda sem prints lidos.</p>';
   }
   function guardadosAtuais() {
@@ -610,7 +601,7 @@
   function guardar() {
     var linhas = lerTabela();
     if (!linhas.length) return estado('relEstadoGuardar', 'Nada para guardar ainda.', true);
-    if (!confirm('Importar estas OTs para o teu controle (aba Ordens de Trabalho)? Depois confirmas o valor do serviço e adicionais em cada uma.')) return;
+    
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
     var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
     var importadas = 0, duplicadas = 0, debitados = 0;
