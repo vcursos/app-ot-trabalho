@@ -413,9 +413,9 @@
   }
   function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    if (!guardados.length && !localStorage.getItem('controlePrintsReconstruido')) {
+    if (true) {
       var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
-      guardados = ordens.filter(function (o) {
+      var derivados = ordens.filter(function (o) {
         return (o.equipamentos && o.equipamentos.length) || (o.materiaisUsados && o.materiaisUsados.length);
       }).map(function (o) {
         return { dataPrint: '', dataOrdem: o.data ? String(o.data).slice(0, 10).split('-').reverse().join('/') : '',
@@ -427,6 +427,13 @@
         }).join('\n') || '—' };
       });
       localStorage.setItem('controlePrintsReconstruido', '1');
+      var apagados = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
+      var existentes = {};
+      guardados.forEach(function (r) { existentes[String(r.ot).toUpperCase()] = true; });
+      derivados.forEach(function (r) {
+        if (!existentes[String(r.ot).toUpperCase()] &&
+            apagados.indexOf(String(r.ot).toUpperCase()) < 0) guardados.push(r);
+      });
       if (guardados.length) localStorage.setItem('controlePrints', JSON.stringify(guardados));
     }
     guardados.forEach(function (r) {
@@ -486,7 +493,9 @@
         var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
         return (m ? m[2] + '-' + m[1] : 'sem-data') !== mesSel;
       });
-      localStorage.setItem('controlePrintsReconstruido', '1');
+      var ap2 = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
+      visiveis.forEach(function (x) { ap2.push(String(x.r.ot).toUpperCase()); });
+      localStorage.setItem('controlePrintsApagados', JSON.stringify(ap2));
       salvarLista();
     });
     modal.querySelector('#relAdicionarManual').addEventListener('click', function () {
@@ -504,7 +513,10 @@
     modal.querySelectorAll('[data-apagar]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         if (!confirm('Apagar este relatório guardado?')) return;
-        guardados.splice(parseInt(btn.getAttribute('data-apagar'), 10), 1);
+        var removido = guardados.splice(parseInt(btn.getAttribute('data-apagar'), 10), 1)[0];
+        var ap = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
+        if (removido) ap.push(String(removido.ot).toUpperCase());
+        localStorage.setItem('controlePrintsApagados', JSON.stringify(ap));
         salvarLista();
       });
     });
