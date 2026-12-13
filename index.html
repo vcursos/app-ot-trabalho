@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="logo.png">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/png" href="logo.png">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20261213-2">
 </head>
 <body>
     <div class="container">
@@ -719,7 +719,7 @@
         // Registrar Service Worker para PWA (se suportado)
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', function() {
-                const SW_VERSION = '2026-03-28-1';
+                const SW_VERSION = '2026-12-13-2';
                 navigator.serviceWorker.register(`./sw.js?v=${SW_VERSION}`, { updateViaCache: 'none' }).then(function(reg) {
                     // Força verificação imediata de atualização
                     try { reg.update(); } catch {}
@@ -1042,6 +1042,6 @@
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="js/abaRelatorio.js"></script>
+<script src="js/abaRelatorio.js?v=20261213-2"></script>
 </body>
 </html>

@@ -387,10 +387,12 @@ export class FirebaseSync {
 
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
 
     try {
       try {
-        await signInWithPopup(this._auth, provider);
+        const _resLogin = await signInWithPopup(this._auth, provider);
+        try { const _cred = GoogleAuthProvider.credentialFromResult(_resLogin); if (_cred && _cred.accessToken) sessionStorage.setItem('driveToken', _cred.accessToken); } catch {}
       } catch (ePopup) {
         const code = String(ePopup?.code || '');
         const msg = String(ePopup?.message || ePopup);

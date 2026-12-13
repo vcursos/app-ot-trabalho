@@ -1,5 +1,5 @@
 // Aumente a versão quando publicar alterações para garantir atualização do PWA instalado
-const CACHE_NAME = 'ot-app-cache-v17';
+const CACHE_NAME = 'ot-app-cache-v18';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './script1.js',
   './limpar-dados.html',
   './js/servicosMOI.js',
+  './js/abaRelatorio.js',
   './logo.png',
   './manifest.webmanifest'
 ];
@@ -18,7 +19,9 @@ const NETWORK_FIRST = [
   'servicos-custom.js',
   'servicosMOI.js',
   'syncFirebase.js',
-  'index.html'
+  'index.html',
+  'styles.css',
+  'abaRelatorio.js'
 ];
 
 function isNetworkFirst(url) {
