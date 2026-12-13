@@ -46,9 +46,7 @@
     aba.innerHTML =
       '<section class="table-section">' +
       '<h2>📸 Relatório — enviar prints das OTs</h2>' +
-      '<p>Envia os prints da OT fechada e dos materiais. Eles sobem para a pasta ' +
-      '<strong>OTs - prints</strong> no teu Google Drive, o app lê os dados e monta o relatório. ' +
-      'No fim do mês podes apagar os prints da pasta para renovar.</p>' +
+      '<p>Envia os prints da OT e dos materiais. O app regista tudo e gera o relatório.</p>' +
       '<h3>1. Escolher prints</h3>' +
       '<p>Seleciona os prints na ordem: OT, materiais, OT, materiais…</p>' +
       '<label for="relFicheiros" style="display:block;border:3px dashed #f97316;border-radius:14px;padding:28px 12px;text-align:center;font-size:20px;font-weight:700;cursor:pointer;background:#fff7ed">📸 Tocar para escolher os prints</label>' +
@@ -662,7 +660,7 @@
       'Importadas para Ordens de Trabalho: ' + importadas +
       (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
-      '. A atualizar o app para mostrar em Ordens de Trabalho… depois confirma o valor do serviço e adicionais (estão a zero, pendentes).');
+      '. Confirma o valor do serviço em Ordens de Trabalho.');
     registos = []; mostrar();
   }
 
