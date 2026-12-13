@@ -368,8 +368,8 @@
         sel.appendChild(o);});
         sel.value=localStorage.getItem('relMoeda')||'EUR';
         var idi=document.getElementById('opIdioma'); idi.value=localStorage.getItem('relIdioma')||'pt';
-        sel.addEventListener('change',function(){localStorage.setItem('relMoeda',sel.value);});
-        idi.addEventListener('change',function(){localStorage.setItem('relIdioma',idi.value);});
+        sel.addEventListener('change',function(){localStorage.setItem('relMoeda',sel.value);var s=sel.value;try{s=new Intl.NumberFormat('pt',{style:'currency',currency:sel.value}).formatToParts(0).find(function(p){return p.type==='currency';}).value;}catch(e){}localStorage.setItem('appMoeda',s);});
+        idi.addEventListener('change',function(){localStorage.setItem('relIdioma',idi.value);localStorage.setItem('appIdioma',idi.value);});
         })();
         </script>
 
