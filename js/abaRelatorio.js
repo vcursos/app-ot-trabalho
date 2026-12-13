@@ -5,7 +5,7 @@
 
   var driveToken = null;
   function tokenDrive() { driveToken = sessionStorage.getItem('driveToken') || driveToken; return driveToken; }
-  var pastaId = null;
+  var pastaId = localStorage.getItem('drivePastaPrintsId') || null;
   var registos = [];
 
   function el(id) { return document.getElementById(id); }
@@ -100,12 +100,12 @@
     return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)')
       .then(function (r) { return r.json(); })
       .then(function (lista) {
-        if (lista.files && lista.files.length) { pastaId = lista.files[0].id; return pastaId; }
+        if (lista.files && lista.files.length) { pastaId = lista.files[0].id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; }
         return driveFetch('https://www.googleapis.com/drive/v3/files', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: 'OTs - prints', mimeType: 'application/vnd.google-apps.folder' })
         }).then(function (r) { return r.json(); })
-          .then(function (criada) { pastaId = criada.id; return pastaId; });
+          .then(function (criada) { pastaId = criada.id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; });
       });
   }
 
