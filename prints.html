@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Enviar prints — Controle de OTs</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f4f6f8;color:#17212b}
+  header{background:#f97316;color:#fff;padding:16px}
+  header h1{margin:0;font-size:20px}
+  header a{color:#fff}
+  main{max-width:760px;margin:0 auto;padding:16px}
+  section{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  button{background:#f97316;color:#fff;border:0;border-radius:8px;padding:12px 16px;font-size:16px;cursor:pointer}
+  button.secundario{background:#e5e9ee;color:#17212b}
+  button:disabled{opacity:.5}
+  input[type=file]{width:100%;padding:12px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{border:1px solid #d7dee5;padding:8px;vertical-align:top;text-align:left;white-space:pre-line}
+  td[contenteditable]{background:#fffbe8}
+  .estado{color:#52616e;font-size:14px}
+  .erro{color:#b3261e}
+</style>
+</head>
+<body>
+<header>
+  <h1>📸 Enviar prints das OTs</h1>
+  <a href="index.html">← Voltar ao app</a>
+</header>
+<main>
+  <section>
+    <p>Envia os prints da OT fechada e dos materiais. Eles sobem para a pasta
+    <strong>OTs - prints</strong> no teu Google Drive, o app lê os dados e monta o controle.
+    No fim do mês podes apagar os prints da pasta para renovar.</p>
+    <button id="btnDrive" type="button">🔐 Ligar Google Drive</button>
+    <p class="estado" id="estadoDrive">Drive ainda não ligado.</p>
+  </section>
+
+  <section>
+    <h2>1. Escolher prints</h2>
+    <p class="estado">Seleciona os prints na ordem: OT, materiais, OT, materiais…</p>
+    <input id="ficheiros" type="file" accept="image/*" multiple>
+    <button id="btnProcessar" type="button">Enviar e ler prints</button>
+    <p class="estado" id="estado"></p>
+  </section>
+
+  <section>
+    <h2>2. Conferir e guardar</h2>
+    <p class="estado">Confere os dados lidos. Podes tocar numa célula para corrigir antes de guardar.</p>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>Data do print</th><th>Data na ordem</th><th>Nº OT</th><th>Tipo</th>
+        <th>Equipamentos (serial)</th><th>Materiais instalados</th>
+      </tr></thead>
+      <tbody id="linhas"><tr><td colspan="6">Ainda sem prints lidos.</td></tr></tbody>
+    </table>
+    </div>
+    <p>
+      <button id="btnGuardar" type="button">Guardar no controle</button>
+      <button id="btnCsv" type="button" class="secundario">Baixar documento (CSV)</button>
+    </p>
+    <p class="estado" id="estadoGuardar"></p>
+  </section>
+
+  <section>
+    <h2>3. Fim do mês</h2>
+    <p class="estado">Apaga os prints da pasta OTs - prints no Drive. O controle guardado fica.</p>
+    <button id="btnApagar" type="button" class="secundario">Apagar prints do Drive</button>
+    <p class="estado" id="estadoApagar"></p>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyDrXDix0uoEX6Cw9REZrNY3gMQgBlCLfYQ',
+  authDomain: 'ottrabalho-34c3f.firebaseapp.com',
+  projectId: 'ottrabalho-34c3f',
+  storageBucket: 'ottrabalho-34c3f.firebasestorage.app',
+  messagingSenderId: '415192260216',
+  appId: '1:415192260216:web:1624289493c64f7b17d78d'
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+let driveToken = null;
+let pastaId = null;
+let registos = [];
+
+const $ = id => document.getElementById(id);
+const estado = (id, txt, erro) => { const e = $(id); e.textContent = txt; e.className = erro ? 'estado erro' : 'estado'; };
+
+// ---------- Google Drive ----------
+async function driveFetch(url, opcoes = {}) {
+  const r = await fetch(url, { ...opcoes, headers: { Authorization: 'Bearer ' + driveToken, ...(opcoes.headers || {}) } });
+  if (!r.ok) throw new Error('Drive respondeu ' + r.status);
+  return r;
+}
+
+async function garantirPasta() {
+  if (pastaId) return pastaId;
+  const q = encodeURIComponent("name='OTs - prints' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+  const lista = await (await driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)')).json();
+  if (lista.files && lista.files.length) { pastaId = lista.files[0].id; return pastaId; }
+  const criada = await (await driveFetch('https://www.googleapis.com/drive/v3/files', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'OTs - prints', mimeType: 'application/vnd.google-apps.folder' })
+  })).json();
+  pastaId = criada.id;
+  return pastaId;
+}
+
+$('btnDrive').addEventListener('click', async () => {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
+    const res = await signInWithPopup(auth, provider);
+    driveToken = GoogleAuthProvider.credentialFromResult(res).accessToken;
+    await garantirPasta();
+    estado('estadoDrive', 'Drive ligado. Pasta OTs - prints pronta.');
+  } catch (e) { estado('estadoDrive', 'Não foi possível ligar o Drive: ' + e.message, true); }
+});
+
+async function subirParaDrive(ficheiro) {
+  const meta = { name: ficheiro.name, parents: [await garantirPasta()] };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+  form.append('file', ficheiro);
+  await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', body: form });
+}
+
+$('btnApagar').addEventListener('click', async () => {
+  if (!driveToken) return estado('estadoApagar', 'Liga primeiro o Google Drive.', true);
+  if (!confirm('Apagar todos os prints da pasta OTs - prints?')) return;
+  try {
+    const id = await garantirPasta();
+    const q = encodeURIComponent("'" + id + "' in parents and trashed=false");
+    const lista = await (await driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)&pageSize=1000')).json();
+    for (const f of (lista.files || [])) {
+      await driveFetch('https://www.googleapis.com/drive/v3/files/' + f.id, { method: 'DELETE' });
+    }
+    estado('estadoApagar', 'Prints apagados: ' + (lista.files || []).length + '. Pasta renovada.');
+  } catch (e) { estado('estadoApagar', 'Erro ao apagar: ' + e.message, true); }
+});
+
+// ---------- Leitura dos prints (regras do controle) ----------
+const TITULOS = [
+  [/ORANGE\s+VISITAS/i, 'Avaria'], [/ORANGE\s+ACTUACIONES/i, 'Instalação'],
+  [/M[ÁA]SM[ÓO]VIL\s+[ÓO]RDENES/i, 'Instalação'], [/M[ÁA]SM[ÓO]VIL\s+AVER[ÍI]A/i, 'Avaria'],
+  [/TELECABLE\s+[ÓO]RDENES/i, 'Instalação'], [/TELECABLE\s+AVER[ÍI]A/i, 'Avaria']
+];
+
+function categoriaEquipamento(nome) {
+  const n = nome.toLowerCase();
+  if (/mando|control remoto/.test(n)) return null; // mando vai para materiais
+  if (/extensi[óo]n wifi|repetidor|mesh/.test(n)) return 'Mesh';
+  if (/tarjeta|sim\s*4g|mm\s*b2c/.test(n)) return 'Chip';
+  if (/\bstb\b|deco|4k|android|kaon/.test(n)) return 'Deco';
+  if (/router|\bont\b|\bonu\b|arcadyan|livebox|neba/.test(n)) return 'Router';
+  return null;
+}
+
+function extrairOT(texto) {
+  let tipo = '';
+  for (const [re, t] of TITULOS) if (re.test(texto)) { tipo = t; break; }
+  const ot = (texto.match(/\b(?:WD_\d+|MFTTH\d+|FTTH\d+|\d{6,}\.-\d+)\b/) || [''])[0];
+  // Data na ordem: prioriza a data da cita, onde quer que apareça
+  let dataOrdem = '';
+  const cita = texto.match(/cita[^0-9]{0,40}(\d{2})[\/-](\d{2})[\/-](\d{4})/i);
+  const qualquer = texto.match(/(\d{2})[\/-](\d{2})[\/-](\d{4})/);
+  const m = cita || qualquer;
+  if (m) dataOrdem = m[1] + '/' + m[2] + '/' + m[3];
+  return { ot, tipo, dataOrdem };
+}
+
+function extrairMateriais(texto) {
+  const equipamentos = [], materiais = [];
+  const linhas = texto.split('\n').map(l => l.trim()).filter(Boolean);
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    if (/^aviso/i.test(linha)) break; // equipamento autorizado não conta como instalado
+    const qtd = (linha.match(/\((\d+)\)\s*$/) || [])[1] || '1';
+    const cat = categoriaEquipamento(linha);
+    const serial = ((linhas[i + 1] || '').match(/\b[A-Z]{2,}[A-Z0-9]{6,}\b/) || [])[0] || '';
+    if (cat && serial) { equipamentos.push(cat + ' — ' + serial + ' (' + qtd + ')'); i++; }
+    else if (/^\d{5,}\b/.test(linha) || /mando|control remoto/i.test(linha)) materiais.push(linha);
+  }
+  return { equipamentos, materiais };
+}
+
+function dataPrint(ficheiro) {
+  const d = new Date(ficheiro.lastModified || Date.now());
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear();
+}
+
+async function lerTexto(ficheiro) {
+  const { data } = await Tesseract.recognize(ficheiro, 'spa');
+  return data.text || '';
+}
+
+$('btnProcessar').addEventListener('click', async () => {
+  const ficheiros = [...$('ficheiros').files].sort((a, b) => a.name.localeCompare(b.name));
+  if (!ficheiros.length) return estado('estado', 'Escolhe primeiro os prints.', true);
+  registos = [];
+  try {
+    for (let i = 0; i < ficheiros.length; i++) {
+      estado('estado', 'A processar print ' + (i + 1) + ' de ' + ficheiros.length + '…');
+      if (driveToken) await subirParaDrive(ficheiros[i]);
+      const texto = await lerTexto(ficheiros[i]);
+      const ehMateriais = /materiales de la actuaci/i.test(texto);
+      if (!ehMateriais) {
+        const { ot, tipo, dataOrdem } = extrairOT(texto);
+        registos.push({ dataPrint: dataPrint(ficheiros[i]), dataOrdem, ot, tipo, equipamentos: [], materiais: [] });
+      } else if (registos.length) {
+        const { equipamentos, materiais } = extrairMateriais(texto);
+        const ultimo = registos[registos.length - 1];
+        ultimo.equipamentos.push(...equipamentos);
+        ultimo.materiais.push(...materiais);
+      }
+    }
+    mostrar();
+    estado('estado', driveToken ? 'Prints enviados para o Drive e lidos. Confere abaixo.' : 'Prints lidos (Drive não ligado, não subiram). Confere abaixo.');
+  } catch (e) { estado('estado', 'Erro: ' + e.message, true); }
+});
+
+function mostrar() {
+  $('linhas').innerHTML = registos.map(r =>
+    '<tr>' + [r.dataPrint, r.dataOrdem, r.ot, r.tipo,
+      r.equipamentos.join('\n') || '—', r.materiais.join('\n') || '—']
+      .map(v => '<td contenteditable="true">' + v.replace(/</g, '&lt;') + '</td>').join('') + '</tr>'
+  ).join('') || '<tr><td colspan="6">Ainda sem prints lidos.</td></tr>';
+}
+
+function lerTabela() {
+  return [...$('linhas').querySelectorAll('tr')].map(tr =>
+    [...tr.querySelectorAll('td')].map(td => td.innerText.trim())).filter(l => l.length === 6);
+}
+
+$('btnGuardar').addEventListener('click', () => {
+  const linhas = lerTabela();
+  if (!linhas.length) return estado('estadoGuardar', 'Nada para guardar ainda.', true);
+  const guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+  for (const [dataPrint, dataOrdem, ot, tipo, equipamentos, materiais] of linhas) {
+    guardados.push({ dataPrint, dataOrdem, ot, tipo, equipamentos, materiais, guardadoEm: new Date().toISOString() });
+  }
+  localStorage.setItem('controlePrints', JSON.stringify(guardados));
+  estado('estadoGuardar', 'Guardado no controle: ' + linhas.length + ' OT(s). Total: ' + guardados.length + '.');
+});
+
+$('btnCsv').addEventListener('click', () => {
+  const guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+  const cab = 'Data do print;Data na ordem;Nº OT;Tipo;Equipamentos (serial);Materiais instalados';
+  const corpo = guardados.map(r => [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais]
+    .map(v => '"' + String(v || '').replace(/"/g, '""') + '"').join(';'));
+  const blob = new Blob(['\ufeff' + [cab, ...corpo].join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'controle-ots.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+</script>
+</body>
+</html>
