@@ -2969,7 +2969,7 @@ function pesquisarPorMAC() {
     const textoOT = ot => {
         const eqs = (ot.equipamentos || []).map(eq => typeof eq === 'string' ? eq : (eq && eq.mac) || '');
         const mats = (ot.materiaisUsados || []).flatMap(mu => [mu.nome, ...(mu.seriais || [])]);
-        return [ot.numeroOT, ot.macEquipamento, ot.observacoes, ot.tipologia, ot.categoria, ot.adicional,
+        return [JSON.stringify(ot), ot.numeroOT, ot.macEquipamento, ot.observacoes, ot.tipologia, ot.categoria, ot.adicional,
             formatarTipoTrabalho(ot.tipoTrabalho), ot.data, new Date(ot.data).toLocaleDateString('pt-BR'),
             ...eqs, ...mats].filter(Boolean).join(' | ').toLowerCase();
     };
