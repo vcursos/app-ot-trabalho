@@ -420,7 +420,7 @@
       if (texto !== no.textContent) no.textContent = texto;
     });
   }
-  setInterval(aplicarIdiomaMoeda, 2000);
+  new MutationObserver(function () { aplicarIdiomaMoeda(); }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
   function mostrar() {
     el('relPrevia').innerHTML = registos.map(function (r) {
