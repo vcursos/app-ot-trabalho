@@ -107,6 +107,12 @@
 
   function verificarDrive() {
     var btn = el('relBtnDrive'); if (!btn) return;
+    if (!tokenDrive() && localStorage.getItem('__syncSessionUid')) {
+      btn.disabled = false;
+      btn.textContent = '🔐 Ligar Google Drive';
+      estado('relEstadoDrive', 'Estás ligado com Gmail. Toca em Ligar Google Drive uma vez para criar a pasta OTs - prints.');
+      return;
+    }
     if (tokenDrive()) {
       btn.textContent = '✅ Drive ligado';
       btn.disabled = true;
