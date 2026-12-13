@@ -5,7 +5,7 @@
 
   var driveToken = null;
   function tokenDrive() { driveToken = sessionStorage.getItem('driveToken') || driveToken; return driveToken; }
-  var pastaId = localStorage.getItem('drivePastaPrintsId') || null;
+  var pastaId = null;
   var registos = [];
 
   function el(id) { return document.getElementById(id); }
@@ -94,19 +94,44 @@
     });
   }
 
+  var _pastaPromise = null;
   function garantirPasta() {
     if (pastaId) return Promise.resolve(pastaId);
+    if (_pastaPromise) return _pastaPromise;
     var q = encodeURIComponent("name='OTs - prints' and mimeType='application/vnd.google-apps.folder' and trashed=false");
-    return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)')
+    _pastaPromise = driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name,createdTime)&orderBy=createdTime')
       .then(function (r) { return r.json(); })
       .then(function (lista) {
-        if (lista.files && lista.files.length) { pastaId = lista.files[0].id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; }
+        var pastas = lista.files || [];
+        if (pastas.length) {
+          pastaId = pastas[0].id;
+          localStorage.setItem('drivePastaPrintsId', pastaId);
+          // Apagar pastas duplicadas vazias, ficar só com a primeira
+          return pastas.slice(1).reduce(function (p, extra) {
+            return p.then(function () {
+              var q2 = encodeURIComponent("'" + extra.id + "' in parents and trashed=false");
+              return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q2 + '&fields=files(id)')
+                .then(function (r) { return r.json(); })
+                .then(function (dentro) {
+                  if (!dentro.files || !dentro.files.length)
+                    return driveFetch('https://www.googleapis.com/drive/v3/files/' + extra.id, { method: 'DELETE' });
+                }).catch(function () {});
+            });
+          }, Promise.resolve()).then(function () { return pastaId; });
+        }
         return driveFetch('https://www.googleapis.com/drive/v3/files', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: 'OTs - prints', mimeType: 'application/vnd.google-apps.folder' })
         }).then(function (r) { return r.json(); })
-          .then(function (criada) { pastaId = criada.id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; });
-      });
+          .then(function (criada) {
+            pastaId = criada.id;
+            localStorage.setItem('drivePastaPrintsId', pastaId);
+            return pastaId;
+          });
+      })
+      .then(function (id) { _pastaPromise = null; return id; })
+      .catch(function (e) { _pastaPromise = null; throw e; });
+    return _pastaPromise;
   }
 
   function verificarDrive() {
