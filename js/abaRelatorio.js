@@ -406,19 +406,21 @@
       'Prévia do relatório': 'Report preview', 'Equipamentos': 'Equipment', 'Materiais': 'Materials' }
   };
   function aplicarIdiomaMoeda() {
-    var idioma = localStorage.getItem('appIdioma') || 'pt';
+    var idioma = localStorage.getItem('appIdioma') || localStorage.getItem('relIdioma') || 'pt';
     var moeda = localStorage.getItem('appMoeda') || '€';
     var mapa = TRADUCOES[idioma] || {};
-    document.querySelectorAll('button, h1, h2, h3, label, td, th').forEach(function (no) {
-      if (!no.children.length && no.textContent) {
-        if (!no.dataset.textoOriginal) no.dataset.textoOriginal = no.textContent;
-        var texto = no.dataset.textoOriginal;
-        Object.keys(mapa).forEach(function (pt) { texto = texto.split(pt).join(mapa[pt]); });
-        if (moeda !== '€') texto = texto.split('€').join(moeda);
-        if (texto !== no.textContent) no.textContent = texto;
-      }
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var nos = [];
+    while (walker.nextNode()) nos.push(walker.currentNode);
+    nos.forEach(function (no) {
+      if (!no._original) no._original = no.textContent;
+      var texto = no._original;
+      Object.keys(mapa).forEach(function (pt) { texto = texto.split(pt).join(mapa[pt]); });
+      if (moeda !== '€') texto = texto.split('€').join(moeda).split('R$').join(moeda);
+      if (texto !== no.textContent) no.textContent = texto;
     });
   }
+  setInterval(aplicarIdiomaMoeda, 2000);
 
   function mostrar() {
     el('relPrevia').innerHTML = registos.map(function (r) {
