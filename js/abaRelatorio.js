@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var driveToken = null;
+  var driveToken = sessionStorage.getItem('driveToken') || null;
   var pastaId = null;
   var registos = [];
 
@@ -69,6 +69,7 @@
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnApagar').addEventListener('click', apagarPrints);
+    if (driveToken) estado('relEstadoDrive', 'Drive ligado automaticamente com o teu login Google.');
   }
 
   function mostrarRelatorio() {
@@ -270,18 +271,77 @@
       }).filter(function (l) { return l.length === 6; });
   }
 
+  function normOT(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function otDuplicada(ot, lista) {
+    var n = normOT(ot); if (!n) return false;
+    return lista.some(function (o) {
+      var m = normOT(o.numeroOT || o.ot);
+      if (!m) return false;
+      if (m === n) return true;
+      return n.length >= 6 && m.length >= 6 && n.slice(0, -1) === m.slice(0, -1);
+    });
+  }
+  function dataISO(br) {
+    var m = String(br || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    return m ? m[3] + '-' + m[2] + '-' + m[1] : new Date().toISOString().slice(0, 10);
+  }
+  function debitarAlmoxarifado(materiaisTexto, equipamentosTexto) {
+    var estoque = JSON.parse(localStorage.getItem('materiaisEstoque') || '[]');
+    if (!estoque.length) return 0;
+    var debitados = 0;
+    String(materiaisTexto + '\n' + equipamentosTexto).split('\n').forEach(function (linha) {
+      var qtd = parseInt((linha.match(/\((\d+)\)\s*$/) || [])[1] || '1', 10);
+      var codigo = (linha.match(/^\d{5,}/) || [])[0] || '';
+      var item = estoque.find(function (e) {
+        var nome = String(e.nome || '').toLowerCase();
+        return (codigo && nome.indexOf(codigo) >= 0) ||
+          (nome.length > 3 && linha.toLowerCase().indexOf(nome) >= 0);
+      });
+      if (item) { item.quantidade = Math.max(0, (item.quantidade || 0) - qtd); debitados++; }
+    });
+    if (debitados) localStorage.setItem('materiaisEstoque', JSON.stringify(estoque));
+    return debitados;
+  }
+
   function guardar() {
     var linhas = lerTabela();
     if (!linhas.length) return estado('relEstadoGuardar', 'Nada para guardar ainda.', true);
+    if (!confirm('Importar estas OTs para o teu controle (aba Ordens de Trabalho)? Depois confirmas o valor do serviço e adicionais em cada uma.')) return;
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
+    var importadas = 0, duplicadas = 0, debitados = 0;
     linhas.forEach(function (l) {
+      if (otDuplicada(l[2], ordens) || otDuplicada(l[2], guardados)) { duplicadas++; return; }
       guardados.push({
         dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
         equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString()
       });
+      ordens.push({
+        id: Date.now() + importadas,
+        data: dataISO(l[1] || l[0]) + 'T00:00:00',
+        numeroOT: l[2] || '-',
+        tipoServico: l[3] || '-',
+        categoria: '', rede: '', tipologia: '',
+        adicional: '', adicionais: [], valorAdicional: 0,
+        valorServicoBase: 0, pontosServico: 0, pontosAdicional: 0,
+        multiplicador: '', valorMultiplicador: 0,
+        equipamentos: l[4] && l[4] !== '—' ? l[4].split('\n') : [],
+        materiaisUsados: l[5] && l[5] !== '—' ? l[5].split('\n') : [],
+        tipoTrabalho: l[3] || '-',
+        observacoes: 'Importada do print em ' + l[0] + '. Confirmar valor do serviço e adicionais.',
+        valorServico: 0, pendenteValor: true, origemPrint: true
+      });
+      debitados += debitarAlmoxarifado(l[5], l[4]);
+      importadas++;
     });
     localStorage.setItem('controlePrints', JSON.stringify(guardados));
-    estado('relEstadoGuardar', 'Guardado no relatório: ' + linhas.length + ' OT(s). Total: ' + guardados.length + '.');
+    localStorage.setItem('ordensTrabalho', JSON.stringify(ordens));
+    estado('relEstadoGuardar',
+      'Importadas para Ordens de Trabalho: ' + importadas +
+      (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
+      (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
+      '. Agora abre cada OT e confirma o valor do serviço e adicionais (estão a zero, pendentes).');
+    if (typeof window.atualizarTabela === 'function') window.atualizarTabela();
   }
 
   function baixarCsv() {
@@ -298,6 +358,23 @@
     a.click();
     URL.revokeObjectURL(a.href);
   }
+
+  document.addEventListener('submit', function (ev) {
+    var btn = el('btnSalvarOuAtualizarOT');
+    if (!btn || !/registrar/i.test(btn.textContent)) return;
+    var numero = (el('numeroOT') || {}).value || '';
+    var valor = parseFloat(String((el('valorTotal') || {}).value || '0').replace(',', '.')) || 0;
+    var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
+    if (numero && otDuplicada(numero, ordens)) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      alert('OT duplicada: já existe uma ordem com este número (ou igual mudando só o último dígito). Não foi registada.');
+      return;
+    }
+    if (valor <= 0) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      alert('Valor do serviço a zero. Confirma o valor antes de registar a OT.');
+    }
+  }, true);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', criarAba);
   else criarAba();
