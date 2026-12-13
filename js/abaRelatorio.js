@@ -59,10 +59,10 @@
       '<p id="relEstado"></p>' +
       '<h3>2. Prévia do relatório</h3>' +
       '<div id="relPrevia"><p>Ainda sem prints lidos.</p></div>' +
-      '<p><button id="relBtnHistorico" type="button" class="btn-secondary">👁️ Ver relatórios guardados</button></p>' +
-      '<p><button id="relBtnGuardar" type="button">Guardar no relatório</button> ' +
-      '<button id="relBtnCsv" type="button" class="btn-secondary">📊 Baixar Excel</button> ' +
-      '<button id="relBtnPdf" type="button" class="btn-secondary">📄 Baixar PDF</button></p>' +
+      '<p><button id="relBtnGuardar" type="button" style="width:100%;padding:20px;font-size:21px;font-weight:800;border-radius:14px;background:#f97316;color:#fff;border:none">💾 Guardar no relatório</button></p>' +
+      '<p style="display:flex;gap:10px"><button id="relBtnCsv" type="button" class="btn-secondary" style="flex:1;padding:14px">📊 Baixar Excel</button>' +
+      '<button id="relBtnPdf" type="button" class="btn-secondary" style="flex:1;padding:14px">📄 Baixar PDF</button></p>' +
+      '<p><button id="relBtnHistorico" type="button" class="btn-secondary" style="width:100%;padding:14px">👁️ Ver relatórios guardados</button></p>' +
       '<p id="relEstadoGuardar"></p>' +
       '<h3>3. Fim do mês</h3>' +
       '<p>Apaga os prints da pasta OTs - prints no Drive. O relatório guardado fica.</p>' +
@@ -497,7 +497,9 @@
         // OT já criada: completa só o que falta (equipamentos/materiais)
         existente.equipamentos = unirUnicos(existente.equipamentos, l[4]);
         existente.materiaisUsados = unirMateriais(existente.materiaisUsados, l[5]);
-        existente.observacoes = ((existente.observacoes || '') + ' Equipamentos/materiais do print ' + l[0] + ': ' + l[4] + ' | ' + l[5]).trim();
+        existente.observacoes = String(existente.observacoes || '')
+          .replace(/\s*Importada do print em [^.]*\.[^.]*\./g, '')
+          .replace(/\s*Equipamentos\/materiais do print[^|]*\|[^ ]*/g, '').trim();
         var reg = guardados.find(function (g) { return normOT(g.ot) === normOT(l[2]); });
         if (reg) { reg.equipamentos = l[4]; reg.materiais = l[5]; }
         duplicadas++; return;
@@ -518,7 +520,7 @@
         equipamentos: l[4] && l[4] !== '—' ? l[4].split('\n') : [],
         materiaisUsados: materiaisObjetos(l[5]),
         tipoTrabalho: l[3] || '-',
-        observacoes: 'Importada do print em ' + l[0] + '. Confirmar valor do serviço e adicionais.',
+        observacoes: '',
         valorServico: 0, pendenteValor: true, origemPrint: true
       });
       debitados += debitarAlmoxarifado(l[5], l[4]);
