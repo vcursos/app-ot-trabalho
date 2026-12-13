@@ -1,5 +1,5 @@
 // Aumente a versão quando publicar alterações para garantir atualização do PWA instalado
-const CACHE_NAME = 'ot-app-cache-v38';
+const CACHE_NAME = 'ot-app-cache-v39';
 const ASSETS = [
   './',
   './index.html',
