@@ -240,20 +240,37 @@
       return;
     }
     if (!confirm('Apagar todos os prints da pasta OTs - prints?')) return;
-    garantirPasta().then(function (id) {
-      var q = encodeURIComponent("'" + id + "' in parents and trashed=false");
-      return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)&pageSize=1000')
-        .then(function (r) { return r.json(); });
-    }).then(function (lista) {
-      var ficheiros = lista.files || [];
-      return ficheiros.reduce(function (p, f) {
-        return p.then(function () {
-          return driveFetch('https://www.googleapis.com/drive/v3/files/' + f.id, { method: 'DELETE' });
-        });
-      }, Promise.resolve()).then(function () { return ficheiros.length; });
-    }).then(function (n) {
-      estado('relEstadoApagar', '✅ Prints apagados: ' + n + '. Pasta renovada.'); alert('Prints apagados: ' + n);
-    }).catch(function (e) { estado('relEstadoApagar', 'Erro ao apagar: ' + e.message, true); alert('Erro ao apagar prints: ' + e.message); });
+    estado('relEstadoApagar', 'A apagar prints do Drive…');
+    var qPastas = encodeURIComponent("name='OTs - prints' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    driveFetch('https://www.googleapis.com/drive/v3/files?q=' + qPastas + '&fields=files(id,name)&pageSize=100')
+      .then(function (r) { return r.json(); })
+      .then(function (pastas) {
+        var ids = (pastas.files || []).map(function (f) { return f.id; });
+        if (!ids.length) throw new Error('Pasta OTs - prints não encontrada no Drive.');
+        return ids.reduce(function (p, id) {
+          return p.then(function (total) {
+            var q = encodeURIComponent("'" + id + "' in parents and trashed=false");
+            return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)&pageSize=1000')
+              .then(function (r) { return r.json(); })
+              .then(function (lista) {
+                var ficheiros = lista.files || [];
+                return ficheiros.reduce(function (pp, f) {
+                  return pp.then(function () {
+                    return driveFetch('https://www.googleapis.com/drive/v3/files/' + f.id, { method: 'DELETE' });
+                  });
+                }, Promise.resolve()).then(function () { return total + ficheiros.length; });
+              });
+          });
+        }, Promise.resolve(0));
+      })
+      .then(function (n) {
+        estado('relEstadoApagar', '✅ Prints apagados: ' + n + '. Pasta renovada.');
+        alert('Prints apagados: ' + n);
+      })
+      .catch(function (e) {
+        estado('relEstadoApagar', 'Erro ao apagar: ' + e.message, true);
+        alert('Erro ao apagar prints: ' + e.message);
+      });
   }
 
   // ---------- Leitura dos prints (regras do controle) ----------
@@ -602,7 +619,9 @@
           .replace(/\s*Importada do print em [^.]*\.[^.]*\./g, '')
           .replace(/\s*Equipamentos\/materiais do print[^|]*\|[^ ]*/g, '').trim();
         var reg = guardados.find(function (g) { return normOT(g.ot) === normOT(l[2]); });
-        if (reg) { reg.equipamentos = l[4]; reg.materiais = l[5]; }
+        if (reg) { reg.equipamentos = l[4]; reg.materiais = l[5]; reg.dataPrint = l[0]; reg.dataOrdem = l[1]; reg.tipo = l[3]; }
+        else guardados.push({ dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
+          equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString() });
         duplicadas++; return;
       }
       guardados.push({
