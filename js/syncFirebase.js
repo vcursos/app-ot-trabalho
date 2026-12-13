@@ -392,7 +392,7 @@ export class FirebaseSync {
     try {
       try {
         const _resLogin = await signInWithPopup(this._auth, provider);
-        try { const _cred = GoogleAuthProvider.credentialFromResult(_resLogin); if (_cred && _cred.accessToken) sessionStorage.setItem('driveToken', _cred.accessToken); } catch {}
+        try { const _cred = GoogleAuthProvider.credentialFromResult(_resLogin); if (_cred && _cred.accessToken) localStorage.setItem('driveToken', JSON.stringify({ token: _cred.accessToken, exp: Date.now() + 55*60*1000 })); } catch {}
       } catch (ePopup) {
         const code = String(ePopup?.code || '');
         const msg = String(ePopup?.message || ePopup);
