@@ -160,7 +160,7 @@
       garantirPasta().then(function () {
         estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta no teu Drive.');
       }).catch(function (e) {
-        clearInterval(window._ivDrive);
+        
         localStorage.removeItem('driveToken'); driveToken = null; pastaId = null;
         estado('relEstadoDrive', 'Não consegui criar a pasta: ' + e.message, true);
         btn.disabled = false; btn.textContent = '🔐 Ligar Google Drive';
@@ -232,8 +232,8 @@
   // ---------- Leitura dos prints (regras do controle) ----------
   var TITULOS = [
     [/ORANGE\s+VISITAS/i, 'Avaria'], [/ORANGE\s+ACTUACIONES/i, 'Instalação'],
-    [/M[ÁA]SM[ÓO]VIL\s+[ÓO]RDENES/i, 'Instalação'], [/M[ÁA]SM[ÓO]VIL\s+AVER[ÍI]A/i, 'Avaria'],
-    [/TELECABLE\s+[ÓO]RDENES/i, 'Instalação'], [/TELECABLE\s+AVER[ÍI]A/i, 'Avaria']
+    [/M[ÁA]S\s*M[ÓO]VIL\s+[ÓO]RDENES/i, 'Instalação'], [/M[ÁA]S\s*M[ÓO]VIL\s+AVER[ÍI]A/i, 'Avaria'],
+    [/TELECABLE\s+[ÓO]RDENES/i, 'Instalação'], [/TELECABLE\s+AVER[ÍI]A/i, 'Avaria'], [/[ÓO]RDENES/i, 'Instalação'], [/AVER[ÍI]A/i, 'Avaria'], [/VISITAS/i, 'Avaria'], [/ACTUACIONES/i, 'Instalação']
   ];
 
   function categoriaEquipamento(nome) {
@@ -527,6 +527,17 @@
     localStorage.setItem('controlePrints', JSON.stringify(guardados));
     localStorage.setItem('ordensTrabalho', JSON.stringify(ordens));
     localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
+    try {
+      var historico = JSON.parse(localStorage.getItem('historicoOTPorMes') || '{}');
+      Object.keys(historico).forEach(function (mes) {
+        historico[mes] = (historico[mes] || []).map(function (o) {
+          var atual = ordens.find(function (x) { return x.id === o.id || normOT(x.numeroOT) === normOT(o.numeroOT); });
+          return atual || o;
+        });
+      });
+      localStorage.setItem('historicoOTPorMes', JSON.stringify(historico));
+    } catch (e) {}
+    if (typeof window.notificarMudancaParaSync === 'function') { try { window.notificarMudancaParaSync('relatorio-prints'); } catch (e) {} }
     if (typeof window.salvarAgora === 'function') { try { window.salvarAgora(); } catch (e) {} }
     estado('relEstadoGuardar',
       'Importadas para Ordens de Trabalho: ' + importadas +
