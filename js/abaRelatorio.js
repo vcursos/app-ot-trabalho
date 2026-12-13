@@ -42,17 +42,12 @@
       '<h3>1. Escolher prints</h3>' +
       '<p>Seleciona os prints na ordem: OT, materiais, OT, materiais…</p>' +
       '<label for="relFicheiros" style="display:block;border:3px dashed #f97316;border-radius:14px;padding:28px 12px;text-align:center;font-size:20px;font-weight:700;cursor:pointer;background:#fff7ed">📸 Tocar para escolher os prints</label>' +
-      '<input id="relFicheiros" type="file" accept="image/*" multiple style="width:100%;padding:14px 0;font-size:16px">' +
+      '<input id="relFicheiros" type="file" accept="image/*" multiple style="display:none">' +
       '<p><button id="relBtnProcessar" type="button" style="width:100%;padding:18px;font-size:20px;font-weight:700;border-radius:12px">📤 Enviar e ler prints</button></p>' +
       '<p id="relEstado"></p>' +
-      '<h3>2. Conferir e guardar</h3>' +
-      '<p>Confere os dados lidos. Podes tocar numa célula para corrigir antes de guardar.</p>' +
-      '<div class="table-responsive"><table><thead><tr>' +
-      '<th>Data do print</th><th>Data na ordem</th><th>Nº OT</th><th>Tipo</th>' +
-      '<th>Equipamentos (serial)</th><th>Materiais instalados</th>' +
-      '</tr></thead><tbody id="relLinhas">' +
-      '<tr><td colspan="6">Ainda sem prints lidos.</td></tr>' +
-      '</tbody></table></div>' +
+      '<h3>2. Prévia do relatório</h3>' +
+      '<div id="relPrevia"><p>Ainda sem prints lidos.</p></div>' +
+      '<p><button id="relBtnHistorico" type="button" class="btn-secondary">👁️ Ver relatórios guardados</button></p>' +
       '<p><button id="relBtnGuardar" type="button">Guardar no relatório</button> ' +
       '<button id="relBtnCsv" type="button" class="btn-secondary">📊 Baixar Excel</button> ' +
       '<button id="relBtnPdf" type="button" class="btn-secondary">📄 Baixar PDF</button></p>' +
@@ -72,6 +67,7 @@
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnPdf').addEventListener('click', baixarPdf);
+    el('relBtnHistorico').addEventListener('click', mostrarHistorico);
     el('relBtnApagar').addEventListener('click', apagarPrints);
     verificarDrive(); window._ivDrive = setInterval(verificarDrive, 3000);
   }
@@ -243,7 +239,8 @@
     for (var i = 0; i < TITULOS.length; i++) {
       if (TITULOS[i][0].test(texto)) { tipo = TITULOS[i][1]; break; }
     }
-    var otM = texto.match(/\b(?:WD|MYSIM|MFTTH|FTTH)[\s_\-]*\d+\b/i) || texto.match(/\b\d{6,}\s*\.-\s*\d+\b/) || texto.match(/\b\d{7,}\b/);
+    texto = texto.replace(/central[^\n]*/gi, '').replace(/tel[eé]fono[^\n]*/gi, '');
+    var otM = texto.match(/\b(?:WD|MYSIM|MFTTH|FTTH)[\s_\-]*\d+\b/i) || texto.match(/\b\d{6,}\s*\.-\s*\d+\b/);
     var ot = otM ? otM[0].replace(/\s+/g, '').replace(/^(WD|MYSIM)(?=\d)/i, '$1_').toUpperCase() : '';
     var cita = texto.match(/cita[^0-9]{0,40}(\d{2})[\/-](\d{2})[\/-](\d{4})/i);
     var qualquer = texto.match(/(\d{2})[\/-](\d{2})[\/-](\d{4})/);
@@ -272,6 +269,27 @@
     return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear();
   }
 
+
+  function lerTopo(ficheiro) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = img.width * 2;
+        canvas.height = Math.round(img.height * 0.28) * 2;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, img.width, img.height * 0.28, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) {
+          window.Tesseract.recognize(blob, 'spa').then(function (res) {
+            resolve((res.data && res.data.text) || '');
+          }).catch(function () { resolve(''); });
+        });
+      };
+      img.onerror = function () { resolve(''); };
+      img.src = URL.createObjectURL(ficheiro);
+    });
+  }
+
   function processar() {
     var ficheiros = Array.prototype.slice.call(el('relFicheiros').files)
       .sort(function (a, b) { return a.name.localeCompare(b.name); });
@@ -289,6 +307,17 @@
           var texto = (res.data && res.data.text) || '';
           if (!/materiales de la actuaci/i.test(texto)) {
             var dados = extrairOT(texto);
+            if (!dados.ot) {
+              return lerTopo(ficheiro).then(function (topo) {
+                var d2 = extrairOT(topo);
+                if (d2.ot) dados.ot = d2.ot;
+                if (!dados.tipo && d2.tipo) dados.tipo = d2.tipo;
+                registos.push({
+                  dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
+                  ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: []
+                });
+              });
+            }
             registos.push({
               dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
               ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: []
@@ -311,22 +340,29 @@
   }
 
   function mostrar() {
-    el('relLinhas').innerHTML = registos.map(function (r) {
-      return '<tr>' + [r.dataPrint, r.dataOrdem, r.ot, r.tipo,
-        r.equipamentos.join('\n') || '—', r.materiais.join('\n') || '—']
-        .map(function (v) {
-          return '<td contenteditable="true" style="white-space:pre-line">' +
-            v.replace(/</g, '&lt;') + '</td>';
-        }).join('') + '</tr>';
-    }).join('') || '<tr><td colspan="6">Ainda sem prints lidos.</td></tr>';
+    el('relPrevia').innerHTML = registos.map(function (r) {
+      return '<div style="border:1px solid #d7dee5;border-radius:12px;padding:14px;margin:10px 0;background:#f8fafc">' +
+        '<div style="font-size:19px;font-weight:800">OT ' + (r.ot || '—') + (r.tipo ? ' · ' + r.tipo : '') + '</div>' +
+        '<div>📅 Print: <strong>' + r.dataPrint + '</strong> · Ordem: <strong>' + (r.dataOrdem || '—') + '</strong></div>' +
+        '<div style="margin-top:8px">📦 <strong>Equipamentos</strong><br>' +
+        (r.equipamentos.length ? r.equipamentos.join('<br>') : '—') + '</div>' +
+        '<div style="margin-top:8px">🧰 <strong>Materiais</strong><br>' +
+        (r.materiais.length ? r.materiais.join('<br>') : '—') + '</div></div>';
+    }).join('') || '<p>Ainda sem prints lidos.</p>';
+  }
+  function mostrarHistorico() {
+    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    var texto = guardados.length ? guardados.map(function (r) {
+      return 'OT ' + r.ot + ' · ' + r.dataOrdem + '\nEquipamentos: ' + r.equipamentos + '\nMateriais: ' + r.materiais;
+    }).join('\n\n') : 'Ainda não há relatórios guardados.';
+    alert('Relatórios guardados (' + guardados.length + ')\n\n' + texto);
   }
 
   function lerTabela() {
-    return Array.prototype.slice.call(el('relLinhas').querySelectorAll('tr'))
-      .map(function (tr) {
-        return Array.prototype.slice.call(tr.querySelectorAll('td'))
-          .map(function (td) { return td.innerText.trim(); });
-      }).filter(function (l) { return l.length === 6; });
+    return registos.map(function (r) {
+      return [r.dataPrint, r.dataOrdem, r.ot, r.tipo,
+        r.equipamentos.join('\n') || '—', r.materiais.join('\n') || '—'];
+    });
   }
 
   function normOT(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
@@ -429,7 +465,7 @@
       (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
       '. A atualizar o app para mostrar em Ordens de Trabalho… depois confirma o valor do serviço e adicionais (estão a zero, pendentes).');
-    setTimeout(function () { location.reload(); }, 2500);
+    registos = []; mostrar(); setTimeout(function () { location.reload(); }, 2500);
   }
 
   function linhasDocumento() {
@@ -437,9 +473,12 @@
     var atuais = lerTabela().map(function (l) {
       return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
     });
-    return guardados.concat(atuais.filter(function (a) {
-      return !guardados.some(function (g) { return normOT(g.ot) === normOT(a.ot) && g.dataPrint === a.dataPrint; });
-    }));
+    var vistos = {};
+    return guardados.concat(atuais).filter(function (r) {
+      var chave = normOT(r.ot) + '|' + r.dataPrint + '|' + r.equipamentos;
+      if (vistos[chave]) return false;
+      vistos[chave] = true; return true;
+    });
   }
   function baixarPdf() {
     var linhas = linhasDocumento();
@@ -461,30 +500,16 @@
   }
 
   function baixarCsv() {
-    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    var atuais = lerTabela().map(function (l) {
-      return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
-    });
-    var linhas = guardados.concat(atuais.filter(function (a) {
-      return !guardados.some(function (g) { return normOT(g.ot) === normOT(a.ot) && g.dataPrint === a.dataPrint; });
-    }));
-    if (!linhas.length) return estado('relEstadoGuardar', 'Ainda não há OTs lidas para gerar o documento.', true);
-    function esc(v) { return String(v || '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>'); }
-    var html = '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8">' +
-      '<style>table{border-collapse:collapse;font-family:Calibri,Arial}th{background:#f97316;color:#fff;padding:8px;border:1px solid #999}td{padding:8px;border:1px solid #999;vertical-align:top}h2{font-family:Calibri,Arial}</style></head><body>' +
-      '<h2>Controle de OTs fechadas</h2><table><thead><tr>' +
-      '<th>Data do print (fechamento)</th><th>Data na ordem</th><th>Nº OT</th><th>Tipo</th>' +
-      '<th>Equipamentos (serial)</th><th>Materiais instalados</th></tr></thead><tbody>' +
-      linhas.map(function (r) {
-        return '<tr><td>' + esc(r.dataPrint) + '</td><td>' + esc(r.dataOrdem) + '</td><td>' + esc(r.ot) +
-          '</td><td>' + esc(r.tipo) + '</td><td>' + esc(r.equipamentos) + '</td><td>' + esc(r.materiais) + '</td></tr>';
-      }).join('') + '</tbody></table></body></html>';
-    var blob = new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'controle-ots-fechadas.xls';
-    a.click();
-    URL.revokeObjectURL(a.href);
+    var linhas = linhasDocumento();
+    if (!linhas.length) return estado('relEstadoGuardar', 'Ainda não há OTs lidas para gerar o Excel.', true);
+    if (!window.XLSX) return estado('relEstadoGuardar', 'Gerador de Excel ainda a carregar, tenta de novo.', true);
+    var dados = [['Data do print', 'Data na ordem', 'Nº OT', 'Tipo', 'Equipamentos (serial)', 'Materiais instalados']]
+      .concat(linhas.map(function (r) { return [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais]; }));
+    var ws = window.XLSX.utils.aoa_to_sheet(dados);
+    ws['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 20 }, { wch: 14 }, { wch: 34 }, { wch: 40 }];
+    var wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, 'Controle OTs');
+    window.XLSX.writeFile(wb, 'controle-ots-fechadas.xlsx');
   }
 
   document.addEventListener('submit', function (ev) {
