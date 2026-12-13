@@ -888,3 +888,31 @@ tbody tr td:nth-child(5) span {
     font-style: italic;
 }
 
+
+/* Abas no telemóvel: grelha 3x2, nomes completos sem cortar */
+@media (max-width: 768px) {
+    .tabs {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        overflow-x: visible;
+        padding: 10px;
+    }
+    .tab-button {
+        min-width: 0;
+        width: 100%;
+        padding: 10px 4px;
+        font-size: 13px;
+        line-height: 1.25;
+        white-space: normal;
+        overflow-wrap: break-word;
+        text-align: center;
+        min-height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
+@media (max-width: 380px) {
+    .tab-button { font-size: 12px; padding: 8px 2px; min-height: 58px; }
+}
