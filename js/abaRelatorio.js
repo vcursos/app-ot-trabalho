@@ -80,6 +80,15 @@
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnPdf').addEventListener('click', baixarPdf);
     el('relBtnHistorico').addEventListener('click', mostrarHistorico);
+    el('relIdioma').value = localStorage.getItem('appIdioma') || 'pt';
+    el('relMoeda').value = localStorage.getItem('appMoeda') || '€';
+    el('relIdioma').addEventListener('change', function () {
+      localStorage.setItem('appIdioma', this.value); aplicarIdiomaMoeda();
+    });
+    el('relMoeda').addEventListener('change', function () {
+      localStorage.setItem('appMoeda', this.value); aplicarIdiomaMoeda();
+    });
+    aplicarIdiomaMoeda();
     el('relBtnApagar').addEventListener('click', apagarPrints);
     verificarDrive(); window._ivDrive = setInterval(verificarDrive, 3000);
   }
@@ -351,6 +360,35 @@
     }).catch(function (e) { estado('relEstado', 'Erro: ' + e.message, true); });
   }
 
+
+  var TRADUCOES = {
+    es: { 'Ordens de Trabalho': 'Órdenes de Trabajo', 'Logística Diária': 'Logística Diaria',
+      'Almoxarifado': 'Almacén', 'Análise': 'Análisis', 'Relatório': 'Informe',
+      'Guardar no relatório': 'Guardar en el informe', 'Baixar Excel': 'Descargar Excel',
+      'Baixar PDF': 'Descargar PDF', 'Ver relatórios guardados': 'Ver informes guardados',
+      'Enviar e ler prints': 'Enviar y leer capturas', 'Tocar para escolher os prints': 'Tocar para elegir las capturas',
+      'Prévia do relatório': 'Vista previa del informe', 'Equipamentos': 'Equipos', 'Materiais': 'Materiales' },
+    en: { 'Ordens de Trabalho': 'Work Orders', 'Logística Diária': 'Daily Logistics',
+      'Almoxarifado': 'Warehouse', 'Análise': 'Analysis', 'Relatório': 'Report',
+      'Guardar no relatório': 'Save to report', 'Baixar Excel': 'Download Excel',
+      'Baixar PDF': 'Download PDF', 'Ver relatórios guardados': 'View saved reports',
+      'Enviar e ler prints': 'Send and read screenshots', 'Tocar para escolher os prints': 'Tap to choose screenshots',
+      'Prévia do relatório': 'Report preview', 'Equipamentos': 'Equipment', 'Materiais': 'Materials' }
+  };
+  function aplicarIdiomaMoeda() {
+    var idioma = localStorage.getItem('appIdioma') || 'pt';
+    var moeda = localStorage.getItem('appMoeda') || '€';
+    var mapa = TRADUCOES[idioma] || {};
+    document.querySelectorAll('button, h1, h2, h3, label, td, th').forEach(function (no) {
+      if (!no.children.length && no.textContent) {
+        var texto = no.textContent;
+        Object.keys(mapa).forEach(function (pt) { texto = texto.split(pt).join(mapa[pt]); });
+        if (moeda !== '€') texto = texto.split('€').join(moeda);
+        if (texto !== no.textContent) no.textContent = texto;
+      }
+    });
+  }
+
   function mostrar() {
     el('relPrevia').innerHTML = registos.map(function (r) {
       return '<div style="border:1px solid #d7dee5;border-radius:12px;padding:14px;margin:10px 0;background:#f8fafc">' +
@@ -468,15 +506,18 @@
         quantidade: parseInt((linha.match(/\((\d+)\)\s*$/) || [])[1] || '1', 10), seriais: [] };
     });
   }
+  function limparEquipamento(item) {
+    return String(item).replace(/^(Router|Deco|Mesh|Chip)\s*[—-]\s*/i, '').replace(/\s*\(\d+\)\s*$/, '');
+  }
   function unirUnicos(atuais, texto) {
-    var lista = Array.isArray(atuais) ? atuais.slice() : [];
+    var lista = Array.isArray(atuais) ? atuais.map(limparEquipamento) : [];
     if (texto && texto !== '—') texto.split('\n').forEach(function (item) {
-      if (item && lista.indexOf(item) < 0) lista.push(item);
+      item = limparEquipamento(item); if (item && lista.indexOf(item) < 0) lista.push(item);
     });
     return lista;
   }
   function unirMateriais(atuais, texto) {
-    var lista = Array.isArray(atuais) ? atuais.slice() : [];
+    var lista = Array.isArray(atuais) ? atuais.map(limparEquipamento) : [];
     materiaisObjetos(texto).forEach(function (novo) {
       if (!lista.some(function (m) { return (m.nome || m) === novo.nome; })) lista.push(novo);
     });

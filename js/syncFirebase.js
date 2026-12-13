@@ -50,6 +50,7 @@ const STORAGE_KEYS = [
   'registrosLogistica',
   'premiosFestivosPorDia',
   'historicoOTPorMes',
+  'controlePrints',
   'configuracaoVeiculo',
   'tabelasCustomizadas',
   'multiplicadores',
