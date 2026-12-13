@@ -5,7 +5,7 @@
 
   var driveToken = null;
   function tokenDrive() { driveToken = sessionStorage.getItem('driveToken') || driveToken; return driveToken; }
-  var pastaId = null;
+  var pastaId = localStorage.getItem('drivePastaPrintsId') || null;
   var registos = [];
 
   function el(id) { return document.getElementById(id); }
@@ -70,7 +70,7 @@
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
     el('relBtnApagar').addEventListener('click', apagarPrints);
-    verificarDrive(); setInterval(verificarDrive, 3000);
+    verificarDrive(); window._ivDrive = setInterval(verificarDrive, 3000);
   }
 
   function mostrarRelatorio() {
@@ -85,7 +85,11 @@
     opcoes = opcoes || {};
     opcoes.headers = Object.assign({ Authorization: 'Bearer ' + driveToken }, opcoes.headers || {});
     return fetch(url, opcoes).then(function (r) {
-      if (!r.ok) throw new Error('Drive respondeu ' + r.status);
+      if (!r.ok) return r.text().then(function (txt) {
+        var msg = txt;
+        try { msg = JSON.parse(txt).error.message || txt; } catch (e) {}
+        throw new Error('Drive ' + r.status + ': ' + msg);
+      });
       return r;
     });
   }
@@ -96,12 +100,12 @@
     return driveFetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)')
       .then(function (r) { return r.json(); })
       .then(function (lista) {
-        if (lista.files && lista.files.length) { pastaId = lista.files[0].id; return pastaId; }
+        if (lista.files && lista.files.length) { pastaId = lista.files[0].id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; }
         return driveFetch('https://www.googleapis.com/drive/v3/files', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: 'OTs - prints', mimeType: 'application/vnd.google-apps.folder' })
         }).then(function (r) { return r.json(); })
-          .then(function (criada) { pastaId = criada.id; return pastaId; });
+          .then(function (criada) { pastaId = criada.id; localStorage.setItem('drivePastaPrintsId', pastaId); return pastaId; });
       });
   }
 
@@ -119,8 +123,10 @@
       estado('relEstadoDrive', 'Drive ligado com o teu login Google. A criar/verificar a pasta OTs - prints…');
       garantirPasta().then(function () {
         estado('relEstadoDrive', 'Drive ligado. Pasta OTs - prints pronta no teu Drive.');
-      }).catch(function () {
-        estado('relEstadoDrive', 'Drive ligado, mas não consegui criar a pasta. Toca em Ligar Google Drive de novo.', true);
+      }).catch(function (e) {
+        clearInterval(window._ivDrive);
+        sessionStorage.removeItem('driveToken'); driveToken = null; pastaId = null;
+        estado('relEstadoDrive', 'Não consegui criar a pasta: ' + e.message, true);
         btn.disabled = false; btn.textContent = '🔐 Ligar Google Drive';
       });
     }
