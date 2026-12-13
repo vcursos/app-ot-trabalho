@@ -103,7 +103,7 @@
   // ---------- Google Drive ----------
   function driveFetch(url, opcoes) {
     opcoes = opcoes || {};
-    opcoes.headers = Object.assign({ Authorization: 'Bearer ' + driveToken }, opcoes.headers || {});
+    opcoes.headers = Object.assign({ Authorization: 'Bearer ' + tokenDrive() }, opcoes.headers || {});
     return fetch(url, opcoes).then(function (r) {
       if (!r.ok) return r.text().then(function (txt) {
         var msg = txt;
@@ -252,10 +252,8 @@
         });
       }, Promise.resolve()).then(function () { return ficheiros.length; });
     }).then(function (n) {
-      estado('relEstadoApagar', 'Prints apagados: ' + n + '. Pasta renovada.');
-    }).catch(function (e) {
-      estado('relEstadoApagar', 'Erro ao apagar: ' + e.message, true);
-    });
+      estado('relEstadoApagar', '✅ Prints apagados: ' + n + '. Pasta renovada.'); alert('Prints apagados: ' + n);
+    }).catch(function (e) { estado('relEstadoApagar', 'Erro ao apagar: ' + e.message, true); alert('Erro ao apagar prints: ' + e.message); });
   }
 
   // ---------- Leitura dos prints (regras do controle) ----------
@@ -423,6 +421,7 @@
   }
   function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    if (!guardados.length) guardados = JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]');
     guardados.forEach(function (r) {
       r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
       r.dataPrint = String(r.dataPrint || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
@@ -464,7 +463,7 @@
       '<button id="relFecharHistorico">Fechar</button></p></div>';
     document.body.appendChild(modal);
     function salvarLista() {
-      localStorage.setItem('controlePrints', JSON.stringify(guardados));
+      localStorage.setItem('controlePrints', JSON.stringify(guardados)); localStorage.setItem('controlePrintsBackup', JSON.stringify(guardados));
       localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
       modal.remove(); mostrarHistorico();
     }
@@ -628,7 +627,7 @@
       debitados += debitarAlmoxarifado(l[5], l[4]);
       importadas++;
     });
-    localStorage.setItem('controlePrints', JSON.stringify(guardados));
+    localStorage.setItem('controlePrints', JSON.stringify(guardados)); localStorage.setItem('controlePrintsBackup', JSON.stringify(guardados));
     localStorage.setItem('ordensTrabalho', JSON.stringify(ordens));
     localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
     try {
@@ -648,7 +647,7 @@
       (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
       '. A atualizar o app para mostrar em Ordens de Trabalho… depois confirma o valor do serviço e adicionais (estão a zero, pendentes).');
-    registos = []; mostrar(); setTimeout(function () { location.reload(); }, 2500);
+    registos = []; mostrar();
   }
 
   function linhasDocumento() {
