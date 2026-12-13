@@ -381,7 +381,8 @@
     var mapa = TRADUCOES[idioma] || {};
     document.querySelectorAll('button, h1, h2, h3, label, td, th').forEach(function (no) {
       if (!no.children.length && no.textContent) {
-        var texto = no.textContent;
+        if (!no.dataset.textoOriginal) no.dataset.textoOriginal = no.textContent;
+        var texto = no.dataset.textoOriginal;
         Object.keys(mapa).forEach(function (pt) { texto = texto.split(pt).join(mapa[pt]); });
         if (moeda !== '€') texto = texto.split('€').join(moeda);
         if (texto !== no.textContent) no.textContent = texto;
@@ -402,17 +403,26 @@
   }
   function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    if (!guardados.length) {
+    if (!guardados.length && !localStorage.getItem('controlePrintsReconstruido')) {
       var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
       guardados = ordens.filter(function (o) {
         return (o.equipamentos && o.equipamentos.length) || (o.materiaisUsados && o.materiaisUsados.length);
       }).map(function (o) {
-        return { dataPrint: '', dataOrdem: o.data ? o.data.split('-').reverse().join('/') : '',
-          ot: o.numeroOT, tipo: '', equipamentos: (o.equipamentos || []).join('\n') || '—',
-          materiais: (o.materiaisUsados || []).map(function (m) { return m.nome || m; }).join('\n') || '—' };
+        return { dataPrint: '', dataOrdem: o.data ? String(o.data).slice(0, 10).split('-').reverse().join('/') : '',
+          ot: o.numeroOT, tipo: o.tipoTrabalho === 'avaria' ? 'Avaria' : 'Instalação', equipamentos: (o.equipamentos || []).map(limparEquipamento).join('\n') || '—',
+          materiais: (o.materiaisUsados || []).map(function (m) {
+          return typeof m === 'string' ? m : (m.nome || '') +
+            (m.quantidade ? ' (' + m.quantidade + ')' : '') +
+            (m.seriais && m.seriais.length ? ' — ' + m.seriais.join(', ') : '');
+        }).join('\n') || '—' };
       });
+      localStorage.setItem('controlePrintsReconstruido', '1');
       if (guardados.length) localStorage.setItem('controlePrints', JSON.stringify(guardados));
     }
+    guardados.forEach(function (r) {
+      r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
+      r.dataPrint = String(r.dataPrint || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
+    });
     return guardados;
   }
   function mostrarHistorico() {
@@ -422,9 +432,22 @@
     var modal = document.createElement('div');
     modal.id = 'relModalHistorico';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;overflow:auto;padding:16px';
-    modal.innerHTML = '<div style="background:#fff;border-radius:14px;padding:16px;max-width:640px;margin:24px auto">' +
-      '<h3>Relatórios guardados (' + guardados.length + ')</h3>' +
-      (guardados.map(function (r, i) {
+    var meses = Array.from(new Set(guardados.map(function (r) {
+      var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
+      return m ? m[2] + '-' + m[1] : 'sem-data';
+    }))).sort().reverse();
+    var mesSel = window._mesRelatorio || meses[0] || '';
+    window._mesRelatorio = mesSel;
+    var visiveis = guardados.map(function (r, i) { return { r: r, i: i }; }).filter(function (x) {
+      var m = String(x.r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
+      return (m ? m[2] + '-' + m[1] : 'sem-data') === mesSel;
+    });
+    modal.innerHTML = '<div style="background:#fff;border-radius:14px;padding:14px;max-width:640px;margin:16px auto;font-size:14px">' +
+      '<p>📅 Mês <select id="relMes">' + meses.map(function (m) {
+        return '<option value="' + m + '"' + (m === mesSel ? ' selected' : '') + '>' + m + '</option>';
+      }).join('') + '</select> <button id="relApagarMes">🗑️ Apagar todos deste mês</button></p>' +
+      '<h3>Relatórios guardados (' + visiveis.length + ')</h3>' +
+      (visiveis.map(function (x) { var r = x.r, i = x.i;
         return '<div style="border:1px solid #d7dee5;border-radius:10px;padding:12px;margin:10px 0">' +
           '<strong>OT ' + r.ot + '</strong> · ' + (r.tipo || '') + '<br>' +
           'Print: ' + r.dataPrint + ' · Ordem: ' + r.dataOrdem + '<br>' +
@@ -442,6 +465,20 @@
       modal.remove(); mostrarHistorico();
     }
     modal.querySelector('#relFecharHistorico').addEventListener('click', function () { modal.remove(); });
+    var selMes = modal.querySelector('#relMes');
+    if (selMes) selMes.addEventListener('change', function () {
+      window._mesRelatorio = this.value; modal.remove(); mostrarHistorico();
+    });
+    var btnMes = modal.querySelector('#relApagarMes');
+    if (btnMes) btnMes.addEventListener('click', function () {
+      if (!confirm('Apagar todos os relatórios deste mês? Os outros meses ficam.')) return;
+      guardados = guardados.filter(function (r) {
+        var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
+        return (m ? m[2] + '-' + m[1] : 'sem-data') !== mesSel;
+      });
+      localStorage.setItem('controlePrintsReconstruido', '1');
+      salvarLista();
+    });
     modal.querySelector('#relAdicionarManual').addEventListener('click', function () {
       var ot = prompt('Número da OT:'); if (!ot) return;
       guardados.push({
@@ -522,7 +559,7 @@
     });
   }
   function limparEquipamento(item) {
-    return String(item).replace(/^(Router|Deco|Mesh|Chip)\s*[—-]\s*/i, '').replace(/\s*\(\d+\)\s*$/, '');
+    return String(typeof item === 'object' && item ? (item.mac || item.serial || '') : item).replace(/^(Router|Deco|Mesh|Chip)\s*[—-]\s*/i, '').replace(/\s*\(\d+\)\s*$/, '');
   }
   function unirUnicos(atuais, texto) {
     var lista = Array.isArray(atuais) ? atuais.map(limparEquipamento) : [];
@@ -532,7 +569,7 @@
     return lista;
   }
   function unirMateriais(atuais, texto) {
-    var lista = Array.isArray(atuais) ? atuais.map(limparEquipamento) : [];
+    var lista = Array.isArray(atuais) ? atuais.slice() : [];
     materiaisObjetos(texto).forEach(function (novo) {
       if (!lista.some(function (m) { return (m.nome || m) === novo.nome; })) lista.push(novo);
     });

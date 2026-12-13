@@ -140,7 +140,8 @@ function hasAnyData(snapshot) {
       ? Object.keys(snapshot.premiosFestivosPorDia).length
       : 0;
     const veic = snapshot.configuracaoVeiculo ? 1 : 0;
-    return (ots + log + hist + fest + veic) > 0;
+    const prints = Array.isArray(snapshot.controlePrints) ? snapshot.controlePrints.length : 0;
+    return (ots + log + hist + fest + veic + prints) > 0;
   } catch {
     return false;
   }
