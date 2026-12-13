@@ -348,6 +348,31 @@
             <small style="color:#666;align-self:center;">Sempre que atualizar tabela/preços, a versão anterior fica salva como backup.</small>
         </div>
 
+        <div class="multiplicadores-config">
+            <h3>💱 Moeda e 🌐 Idioma</h3>
+            <div class="mult-grid">
+                <div class="mult-item"><label>Moeda de exibição do valor</label>
+                <select id="opMoeda" style="width:100%;padding:12px;font-size:16px"></select></div>
+                <div class="mult-item"><label>Idioma do app</label>
+                <select id="opIdioma" style="width:100%;padding:12px;font-size:16px">
+                <option value="pt">Português</option><option value="es">Español</option><option value="en">English</option>
+                </select></div>
+            </div>
+            <small style="color:#666">Ao mudar, o app passa a mostrar os valores nessa moeda e nesse idioma.</small>
+        </div>
+        <script>
+        (function(){var moedas=['EUR','USD','BRL','GBP','CHF','CAD','AUD','JPY','CNY','MXN','ARS','CLP','COP','PEN','UYU','PYG','BOB','VES','AOA','MZN','ZAR','INR','KRW','TRY','PLN','SEK','NOK','DKK','CZK','HUF','RON','BGN','HRK','RUB','UAH','ILS','AED','SAR','QAR','KWD','SGD','HKD','NZD','THB','IDR','MYR','PHP','VND'];
+        var sel=document.getElementById('opMoeda');
+        moedas.forEach(function(m){var o=document.createElement('option');o.value=m;
+        try{o.textContent=m+' — '+new Intl.NumberFormat('pt',{style:'currency',currency:m}).format(0);}catch(e){o.textContent=m;}
+        sel.appendChild(o);});
+        sel.value=localStorage.getItem('relMoeda')||'EUR';
+        var idi=document.getElementById('opIdioma'); idi.value=localStorage.getItem('relIdioma')||'pt';
+        sel.addEventListener('change',function(){localStorage.setItem('relMoeda',sel.value);var s=sel.value;try{s=new Intl.NumberFormat('pt',{style:'currency',currency:sel.value}).formatToParts(0).find(function(p){return p.type==='currency';}).value;}catch(e){}localStorage.setItem('appMoeda',s);});
+        idi.addEventListener('change',function(){localStorage.setItem('relIdioma',idi.value);localStorage.setItem('appIdioma',idi.value);});
+        })();
+        </script>
+
         <!-- Configuração de Multiplicadores -->
         <div class="multiplicadores-config">
             <h3>📊 Multiplicadores de Valores</h3>

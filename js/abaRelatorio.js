@@ -727,14 +727,5 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', criarAba);
   else criarAba();
-    var op = document.createElement('div');
-    op.style.cssText = 'display:flex;gap:8px;justify-content:center;margin:8px';
-    op.innerHTML = '<label>💱 <select id="opMoeda"></select></label><label>🌐 <select id="opIdioma"></select></label>';
-    var cab = document.querySelector('header') || document.body.firstChild;
-    if (cab && cab.parentNode) cab.parentNode.insertBefore(op, cab.nextSibling);
-    ['relMoeda','relIdioma'].forEach(function (id, i) {
-      var orig = el(id), copia = el(i ? 'opIdioma' : 'opMoeda');
-      if (orig && copia) { copia.innerHTML = orig.innerHTML; copia.value = orig.value;
-        copia.addEventListener('change', function () { orig.value = copia.value; orig.dispatchEvent(new Event('change')); }); }
-    });
+
 })();
