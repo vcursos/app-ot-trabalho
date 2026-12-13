@@ -514,7 +514,7 @@ export class FirebaseSync {
       this.onStatus({ state: 'syncing', phase: 'pull' });
       const remote = await this.fetchRemoteOnce();
       if (!remote || !remote.data) {
-        this.onStatus({ state: 'syncing', phase: 'pull', result: 'no-remote' });
+        this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
         return;
       }
 
@@ -531,6 +531,8 @@ export class FirebaseSync {
         try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
         this.onRemoteApplied(remote.data || {});
         this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
+      } else {
+        this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
       }
     } catch (e) {
       console.warn('Falha ao puxar remoto no login:', e);
@@ -543,7 +545,7 @@ export class FirebaseSync {
       if (!this._initialized || !this._uid) return;
       const remote = await this.fetchRemoteOnce();
       const localData = getLocalSnapshot();
-      const localWrap = { meta: { updatedAt: new Date().toISOString() }, data: localData };
+      const localWrap = { meta: { updatedAt: localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z' }, data: localData };
 
       if (!remote || !remote.meta) {
         await this.pushLocal(reason);
@@ -586,7 +588,7 @@ export class FirebaseSync {
   async fetchRemoteOnce() {
     if (!this._initialized || !this._uid) return null;
     try {
-      const snap = await getDoc(this._docRef());
+      const snap = await Promise.race([getDoc(this._docRef()), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout-sync')), 8000))]);
       return snap.exists() ? snap.data() : null;
     } catch (e) {
       console.warn('Falha ao ler remoto:', e);
