@@ -41,8 +41,9 @@
       '<p id="relEstadoDrive">Drive ainda não ligado.</p>' +
       '<h3>1. Escolher prints</h3>' +
       '<p>Seleciona os prints na ordem: OT, materiais, OT, materiais…</p>' +
-      '<input id="relFicheiros" type="file" accept="image/*" multiple>' +
-      '<p><button id="relBtnProcessar" type="button">Enviar e ler prints</button></p>' +
+      '<label for="relFicheiros" style="display:block;border:3px dashed #f97316;border-radius:14px;padding:28px 12px;text-align:center;font-size:20px;font-weight:700;cursor:pointer;background:#fff7ed">📸 Tocar para escolher os prints</label>' +
+      '<input id="relFicheiros" type="file" accept="image/*" multiple style="width:100%;padding:14px 0;font-size:16px">' +
+      '<p><button id="relBtnProcessar" type="button" style="width:100%;padding:18px;font-size:20px;font-weight:700;border-radius:12px">📤 Enviar e ler prints</button></p>' +
       '<p id="relEstado"></p>' +
       '<h3>2. Conferir e guardar</h3>' +
       '<p>Confere os dados lidos. Podes tocar numa célula para corrigir antes de guardar.</p>' +
@@ -53,7 +54,8 @@
       '<tr><td colspan="6">Ainda sem prints lidos.</td></tr>' +
       '</tbody></table></div>' +
       '<p><button id="relBtnGuardar" type="button">Guardar no relatório</button> ' +
-      '<button id="relBtnCsv" type="button" class="btn-secondary">Baixar documento do relatório</button></p>' +
+      '<button id="relBtnCsv" type="button" class="btn-secondary">📊 Baixar Excel</button> ' +
+      '<button id="relBtnPdf" type="button" class="btn-secondary">📄 Baixar PDF</button></p>' +
       '<p id="relEstadoGuardar"></p>' +
       '<h3>3. Fim do mês</h3>' +
       '<p>Apaga os prints da pasta OTs - prints no Drive. O relatório guardado fica.</p>' +
@@ -69,6 +71,7 @@
     el('relBtnProcessar').addEventListener('click', processar);
     el('relBtnGuardar').addEventListener('click', guardar);
     el('relBtnCsv').addEventListener('click', baixarCsv);
+    el('relBtnPdf').addEventListener('click', baixarPdf);
     el('relBtnApagar').addEventListener('click', apagarPrints);
     verificarDrive(); window._ivDrive = setInterval(verificarDrive, 3000);
   }
@@ -240,7 +243,8 @@
     for (var i = 0; i < TITULOS.length; i++) {
       if (TITULOS[i][0].test(texto)) { tipo = TITULOS[i][1]; break; }
     }
-    var ot = (texto.match(/\b(?:WD_\d+|MFTTH\d+|FTTH\d+|\d{6,}\.-\d+)\b/) || [''])[0];
+    var otM = texto.match(/\b(?:WD|MYSIM|MFTTH|FTTH)[\s_\-]*\d+\b/i) || texto.match(/\b\d{6,}\s*\.-\s*\d+\b/) || texto.match(/\b\d{7,}\b/);
+    var ot = otM ? otM[0].replace(/\s+/g, '').replace(/^(WD|MYSIM)(?=\d)/i, '$1_').toUpperCase() : '';
     var cita = texto.match(/cita[^0-9]{0,40}(\d{2})[\/-](\d{2})[\/-](\d{4})/i);
     var qualquer = texto.match(/(\d{2})[\/-](\d{2})[\/-](\d{4})/);
     var m = cita || qualquer;
@@ -357,6 +361,29 @@
     return debitados;
   }
 
+
+  function materiaisObjetos(texto) {
+    if (!texto || texto === '—') return [];
+    return texto.split('\n').filter(Boolean).map(function (linha) {
+      return { nome: linha.replace(/\s*\(\d+\)\s*$/, ''),
+        quantidade: parseInt((linha.match(/\((\d+)\)\s*$/) || [])[1] || '1', 10), seriais: [] };
+    });
+  }
+  function unirUnicos(atuais, texto) {
+    var lista = Array.isArray(atuais) ? atuais.slice() : [];
+    if (texto && texto !== '—') texto.split('\n').forEach(function (item) {
+      if (item && lista.indexOf(item) < 0) lista.push(item);
+    });
+    return lista;
+  }
+  function unirMateriais(atuais, texto) {
+    var lista = Array.isArray(atuais) ? atuais.slice() : [];
+    materiaisObjetos(texto).forEach(function (novo) {
+      if (!lista.some(function (m) { return (m.nome || m) === novo.nome; })) lista.push(novo);
+    });
+    return lista;
+  }
+
   function guardar() {
     var linhas = lerTabela();
     if (!linhas.length) return estado('relEstadoGuardar', 'Nada para guardar ainda.', true);
@@ -368,10 +395,9 @@
       var existente = ordens.find(function (o) { return otDuplicada(l[2], [o]); });
       if (existente) {
         // OT já criada: completa só o que falta (equipamentos/materiais)
-        if ((!existente.equipamentos || !existente.equipamentos.length) && l[4] && l[4] !== '—')
-          existente.equipamentos = l[4].split('\n');
-        if ((!existente.materiaisUsados || !existente.materiaisUsados.length) && l[5] && l[5] !== '—')
-          existente.materiaisUsados = l[5].split('\n');
+        existente.equipamentos = unirUnicos(existente.equipamentos, l[4]);
+        existente.materiaisUsados = unirMateriais(existente.materiaisUsados, l[5]);
+        existente.observacoes = ((existente.observacoes || '') + ' Equipamentos/materiais do print ' + l[0] + ': ' + l[4] + ' | ' + l[5]).trim();
         duplicadas++; return;
       }
       guardados.push({
@@ -388,7 +414,7 @@
         valorServicoBase: 0, pontosServico: 0, pontosAdicional: 0,
         multiplicador: '', valorMultiplicador: 0,
         equipamentos: l[4] && l[4] !== '—' ? l[4].split('\n') : [],
-        materiaisUsados: l[5] && l[5] !== '—' ? l[5].split('\n') : [],
+        materiaisUsados: materiaisObjetos(l[5]),
         tipoTrabalho: l[3] || '-',
         observacoes: 'Importada do print em ' + l[0] + '. Confirmar valor do serviço e adicionais.',
         valorServico: 0, pendenteValor: true, origemPrint: true
@@ -404,6 +430,34 @@
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
       '. A atualizar o app para mostrar em Ordens de Trabalho… depois confirma o valor do serviço e adicionais (estão a zero, pendentes).');
     setTimeout(function () { location.reload(); }, 2500);
+  }
+
+  function linhasDocumento() {
+    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    var atuais = lerTabela().map(function (l) {
+      return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
+    });
+    return guardados.concat(atuais.filter(function (a) {
+      return !guardados.some(function (g) { return normOT(g.ot) === normOT(a.ot) && g.dataPrint === a.dataPrint; });
+    }));
+  }
+  function baixarPdf() {
+    var linhas = linhasDocumento();
+    if (!linhas.length) return estado('relEstadoGuardar', 'Ainda não há OTs lidas para gerar o PDF.', true);
+    if (!window.jspdf) return estado('relEstadoGuardar', 'Gerador de PDF ainda a carregar, tenta de novo.', true);
+    var doc = new window.jspdf.jsPDF({ orientation: 'landscape' });
+    doc.setFontSize(16);
+    doc.text('Controle de OTs fechadas', 14, 16);
+    doc.autoTable({
+      startY: 22,
+      head: [['Data do print', 'Data na ordem', 'Nº OT', 'Tipo', 'Equipamentos (serial)', 'Materiais instalados']],
+      body: linhas.map(function (r) {
+        return [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais];
+      }),
+      styles: { fontSize: 9, cellPadding: 3 },
+      headStyles: { fillColor: [249, 115, 22] }
+    });
+    doc.save('controle-ots-fechadas.pdf');
   }
 
   function baixarCsv() {
