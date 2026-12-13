@@ -125,7 +125,7 @@
         var pastas = lista.files || [];
         if (pastas.length) {
           pastaId = pastas[0].id;
-          localStorage.setItem('drivePastaPrintsId', pastaId);
+          localStorage.setItem('drivePastaPrintsId', pastaId); localStorage.setItem('driveLigado', '1');
           // Apagar pastas duplicadas vazias, ficar só com a primeira
           return pastas.slice(1).reduce(function (p, extra) {
             return p.then(function () {
@@ -145,7 +145,7 @@
         }).then(function (r) { return r.json(); })
           .then(function (criada) {
             pastaId = criada.id;
-            localStorage.setItem('drivePastaPrintsId', pastaId);
+            localStorage.setItem('drivePastaPrintsId', pastaId); localStorage.setItem('driveLigado', '1');
             return pastaId;
           });
       })
@@ -400,8 +400,23 @@
         (r.materiais.length ? r.materiais.join('<br>') : '—') + '</div></div>';
     }).join('') || '<p>Ainda sem prints lidos.</p>';
   }
-  function mostrarHistorico() {
+  function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    if (!guardados.length) {
+      var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
+      guardados = ordens.filter(function (o) {
+        return (o.equipamentos && o.equipamentos.length) || (o.materiaisUsados && o.materiaisUsados.length);
+      }).map(function (o) {
+        return { dataPrint: '', dataOrdem: o.data ? o.data.split('-').reverse().join('/') : '',
+          ot: o.numeroOT, tipo: '', equipamentos: (o.equipamentos || []).join('\n') || '—',
+          materiais: (o.materiaisUsados || []).map(function (m) { return m.nome || m; }).join('\n') || '—' };
+      });
+      if (guardados.length) localStorage.setItem('controlePrints', JSON.stringify(guardados));
+    }
+    return guardados;
+  }
+  function mostrarHistorico() {
+    var guardados = guardadosAtuais();
     var antigo = el('relModalHistorico');
     if (antigo) antigo.remove();
     var modal = document.createElement('div');
@@ -591,7 +606,7 @@
   }
 
   function linhasDocumento() {
-    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    var guardados = guardadosAtuais();
     var atuais = lerTabela().map(function (l) {
       return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
     });
