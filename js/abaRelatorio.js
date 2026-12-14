@@ -304,11 +304,21 @@
     var equipamentos = [], materiais = [];
     var linhas = texto.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
     function serialDe(linha) {
-      // Serial pode começar por letras (ARLT54673676) ou por números
-      // (101081F6E786, ONT ZTE): token longo com letras e números.
-      var tokens = String(linha || '').match(/[A-Za-z0-9]{8,}/g) || [];
+      // Serial/MAC pode começar por letras (ARLT54673676) ou por números
+      // (101081F6E786, MAC da ONT ZTE): token longo com letras e números.
+      // MAC com separadores (10:10:81:F6:E7:86) entra sem separadores.
+      var texto = String(linha || '');
+      var mac = texto.match(/(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/);
+      if (mac) return mac[0].replace(/[:-]/g, '').toUpperCase();
+      var tokens = texto.match(/[A-Za-z0-9]{8,}/g) || [];
       for (var t = 0; t < tokens.length; t++) {
         if (/[A-Za-z]/.test(tokens[t]) && /\d/.test(tokens[t])) return tokens[t].toUpperCase();
+        if (/^\d{9,}$/.test(tokens[t])) return tokens[t];
+      }
+      var comHifen = texto.match(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g) || [];
+      for (var h = 0; h < comHifen.length; h++) {
+        var limpo = comHifen[h].replace(/-/g, '');
+        if (limpo.length >= 8 && /[A-Za-z]/.test(limpo) && /\d/.test(limpo)) return limpo.toUpperCase();
       }
       return '';
     }
