@@ -303,14 +303,49 @@
   function extrairMateriais(texto) {
     var equipamentos = [], materiais = [];
     var linhas = texto.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    function serialDe(linha) {
+      // Serial pode começar por letras (ARLT54673676) ou por números
+      // (101081F6E786, ONT ZTE): token longo com letras e números.
+      var tokens = String(linha || '').match(/[A-Za-z0-9]{8,}/g) || [];
+      for (var t = 0; t < tokens.length; t++) {
+        if (/[A-Za-z]/.test(tokens[t]) && /\d/.test(tokens[t])) return tokens[t].toUpperCase();
+      }
+      return '';
+    }
+    function linhaIgnorada(linha) {
+      return /materiales de la actuaci|eliminar material|^unidades\b/i.test(linha || '');
+    }
     for (var i = 0; i < linhas.length; i++) {
       var linha = linhas[i];
       if (/^aviso/i.test(linha)) break; // equipamento autorizado não conta
-      var qtd = (linha.match(/\((\d+)\)\s*$/) || [])[1] || '1';
+      if (linhaIgnorada(linha)) continue;
       var cat = categoriaEquipamento(linha);
-      var serial = ((linhas[i + 1] || '').match(/\b[A-Z]{2,}[A-Z0-9]{6,}\b/) || [])[0] || '';
-      if (cat && serial) { equipamentos.push(serial); i++; }
-      else if (/^\d{5,}\b/.test(linha) || /mando|control remoto/i.test(linha)) materiais.push(linha.replace(/\s*\(\d+\)\s*$/, ''));
+      if (cat) {
+        var serial = serialDe(linha) || serialDe(linhas[i + 1]);
+        if (!serial && !linhaIgnorada(linhas[i + 1])) serial = serialDe(linhas[i + 2]);
+        if (serial) {
+          if (equipamentos.indexOf(serial) < 0) equipamentos.push(serial);
+          if (serialDe(linhas[i + 1]) === serial) i++;
+        }
+        continue;
+      }
+      var codigo = linha.match(/^(\d{5,7})\b\s*[-—]?\s*(.*)$/);
+      if (codigo) {
+        var descricao = codigo[2]
+          .replace(/eliminar material/gi, '').replace(/unidades\s*:\s*\d+/gi, '')
+          .replace(/\s*\(\d+\)\s*$/, '').trim();
+        while (i + 1 < linhas.length) {
+          var seguinte = linhas[i + 1];
+          if (/^aviso/i.test(seguinte) || linhaIgnorada(seguinte) ||
+              categoriaEquipamento(seguinte) || /^\d{5,7}\b/.test(seguinte) ||
+              serialDe(seguinte) === seguinte.toUpperCase()) break;
+          descricao = (descricao + ' ' + seguinte).trim();
+          i++;
+        }
+        materiais.push(descricao ? codigo[1] + ' — ' + descricao : codigo[1]);
+      } else if (/mando|control remoto/i.test(linha)) {
+        materiais.push(linha.replace(/\s*\(\d+\)\s*$/, ''));
+      }
     }
     return { equipamentos: equipamentos, materiais: materiais };
   }
@@ -348,6 +383,7 @@
     if (!ficheiros.length) return estado('relEstado', 'Escolhe primeiro os prints.', true);
     if (!window.Tesseract) return estado('relEstado', 'Leitor de prints ainda a carregar, tenta de novo.', true);
     registos = [];
+    var materiaisSemOT = false;
     var cadeia = Promise.resolve();
     ficheiros.forEach(function (ficheiro, i) {
       cadeia = cadeia.then(function () {
@@ -374,17 +410,41 @@
               dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
               ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: []
             });
-          } else if (registos.length) {
+          } else {
             var mat = extrairMateriais(texto);
-            var ultimo = registos[registos.length - 1];
-            ultimo.equipamentos.push.apply(ultimo.equipamentos, mat.equipamentos);
-            ultimo.materiais.push.apply(ultimo.materiais, mat.materiais);
+            if (registos.length) {
+              var ultimo = registos[registos.length - 1];
+              ultimo.equipamentos.push.apply(ultimo.equipamentos, mat.equipamentos);
+              ultimo.materiais.push.apply(ultimo.materiais, mat.materiais);
+            } else {
+              // Foto só de materiais/equipamentos, sem a foto da OT neste
+              // envio: entra na última OT registada, em vez de ser ignorada.
+              var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+              if (!guardados.length) guardados = JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]');
+              var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
+              var ultima = guardados[guardados.length - 1] || ordens[ordens.length - 1];
+              if (ultima && (ultima.ot || ultima.numeroOT)) {
+                registos.push({
+                  dataPrint: dataPrint(ficheiro),
+                  dataOrdem: ultima.dataOrdem || '',
+                  ot: ultima.ot || ultima.numeroOT,
+                  tipo: ultima.tipo || ultima.tipoTrabalho || '',
+                  equipamentos: mat.equipamentos, materiais: mat.materiais
+                });
+              } else {
+                materiaisSemOT = true;
+              }
+            }
           }
         });
       });
     });
     cadeia.then(function () {
       mostrar();
+      if (materiaisSemOT && !registos.length) {
+        estado('relEstado', 'Foto de materiais sem OT registada ainda. Envia primeiro a foto da OT, ou as duas juntas.', true);
+        return;
+      }
       estado('relEstado', 'Prints lidos e registados no app. PDF/Excel prontos abaixo.');
       guardar();
     }).catch(function (e) { estado('relEstado', 'Erro: ' + e.message, true); });
@@ -592,8 +652,12 @@
   }
   function unirMateriais(atuais, texto) {
     var lista = Array.isArray(atuais) ? atuais.slice() : [];
+    function chave(nome) {
+      var codigo = String(nome || '').match(/^\d{5,7}\b/);
+      return codigo ? codigo[0] : String(nome || '').toLowerCase();
+    }
     materiaisObjetos(texto).forEach(function (novo) {
-      if (!lista.some(function (m) { return (m.nome || m) === novo.nome; })) lista.push(novo);
+      if (!lista.some(function (m) { return chave(m.nome || m) === chave(novo.nome); })) lista.push(novo);
     });
     return lista;
   }
@@ -619,7 +683,20 @@
           .replace(/\s*Importada do print em [^.]*\.[^.]*\./g, '')
           .replace(/\s*Equipamentos\/materiais do print[^|]*\|[^ ]*/g, '').trim();
         var reg = guardados.find(function (g) { return normOT(g.ot) === normOT(l[2]); });
-        if (reg) { reg.equipamentos = l[4]; reg.materiais = l[5]; reg.dataPrint = l[0]; reg.dataOrdem = l[1]; reg.tipo = l[3]; }
+        if (reg) {
+          // Juntar ao que já estava guardado, sem apagar equipamentos/materiais anteriores
+          var equipGuardados = String(reg.equipamentos || '').split('\n')
+            .filter(function (e) { return e && e !== '—'; });
+          reg.equipamentos = unirUnicos(equipGuardados, l[4]).join('\n') || '—';
+          var matGuardados = String(reg.materiais || '').split('\n')
+            .filter(function (m) { return m && m !== '—'; })
+            .map(function (m) { return { nome: m }; });
+          reg.materiais = unirMateriais(matGuardados, l[5])
+            .map(function (m) { return m.nome || m; }).join('\n') || '—';
+          reg.dataPrint = l[0];
+          if (l[1]) reg.dataOrdem = l[1];
+          if (l[3]) reg.tipo = l[3];
+        }
         else guardados.push({ dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
           equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString() });
         duplicadas++; return;
@@ -677,7 +754,7 @@
     if (typeof window.salvarAgora === 'function') { try { window.salvarAgora(); } catch (e) {} }
     estado('relEstadoGuardar',
       'Importadas para Ordens de Trabalho: ' + importadas +
-      (duplicadas ? '. Duplicadas ignoradas: ' + duplicadas : '') +
+      (duplicadas ? '. OT já existente atualizada: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
       '. Confirma o valor do serviço em Ordens de Trabalho.');
     registos = []; mostrar();
