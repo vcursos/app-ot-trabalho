@@ -604,10 +604,13 @@
     
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
     var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
-    var importadas = 0, duplicadas = 0, debitados = 0;
+    var importadas = 0, duplicadas = 0, debitados = 0, mesImportado = '';
     linhas.forEach(function (l) {
       var jaRelatorio = guardados.some(function (g) { return normOT(g.ot) === normOT(l[2]); });
       var existente = ordens.find(function (o) { return otDuplicada(l[2], [o]); });
+      if (!mesImportado) mesImportado = existente
+        ? String(existente.data || '').slice(0, 7)
+        : dataISO(l[1] || l[0]).slice(0, 7);
       if (existente) {
         // OT já criada: completa só o que falta (equipamentos/materiais)
         existente.equipamentos = unirUnicos(existente.equipamentos, l[4]);
@@ -656,6 +659,20 @@
       });
       localStorage.setItem('historicoOTPorMes', JSON.stringify(historico));
     } catch (e) {}
+    // Atualizar a lista em memória e a tabela da tela inicial (Ordens de
+    // Trabalho) sem recarregar a página. Sem isto, a OT importada fica só
+    // no localStorage: não aparece na tela inicial e um salvamento
+    // posterior dessa tela pode apagá-la.
+    if (window.__syncCallbacks && typeof window.__syncCallbacks.onRemoteApplied === 'function') {
+      try { window.__syncCallbacks.onRemoteApplied(); } catch (e) {}
+    }
+    if (mesImportado && typeof window.atualizarTabela === 'function') {
+      try {
+        var filtroMes = document.getElementById('filtroMes');
+        if (filtroMes) filtroMes.value = mesImportado;
+        window.atualizarTabela(mesImportado);
+      } catch (e) {}
+    }
     if (typeof window.notificarMudancaParaSync === 'function') { try { window.notificarMudancaParaSync('relatorio-prints'); } catch (e) {} }
     if (typeof window.salvarAgora === 'function') { try { window.salvarAgora(); } catch (e) {} }
     estado('relEstadoGuardar',
