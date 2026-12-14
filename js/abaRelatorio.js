@@ -325,6 +325,47 @@
     function linhaIgnorada(linha) {
       return /materiales de la actuaci|eliminar material|^unidades\b/i.test(linha || '');
     }
+    // Cada cartão da foto termina em "Unidades: N". Agrupar por cartão
+    // apanha o item qualquer que seja a ordem em que a leitura devolve
+    // código e descrição (código antes, depois ou em linha separada):
+    // com serial/MAC entra como equipamento, o resto entra como material.
+    if (/unidades/i.test(texto)) {
+      var grupos = [], grupo = [];
+      linhas.forEach(function (linha) {
+        if (/materiales de la actuaci/i.test(linha)) return;
+        if (/^unidades\b/i.test(linha) || /\bunidades\s*:/i.test(linha)) {
+          var antes = linha.replace(/\bunidades\s*:\s*\d+.*$/i, '').trim();
+          if (antes && !/^eliminar material$/i.test(antes)) grupo.push(antes);
+          if (grupo.length) grupos.push(grupo);
+          grupo = [];
+          return;
+        }
+        if (/^eliminar material$/i.test(linha)) return;
+        grupo.push(linha.replace(/eliminar material/gi, '').trim());
+      });
+      if (grupo.length) grupos.push(grupo);
+      for (var g = 0; g < grupos.length; g++) {
+        var item = grupos[g].filter(Boolean);
+        if (!item.length) continue;
+        if (item.some(function (l) { return /^aviso/i.test(l); })) break;
+        var ehEquipamento = item.some(function (l) { return categoriaEquipamento(l); });
+        var serialItem = '';
+        item.forEach(function (l) { if (!serialItem) serialItem = serialDe(l); });
+        if (ehEquipamento) {
+          if (serialItem && equipamentos.indexOf(serialItem) < 0) equipamentos.push(serialItem);
+          continue;
+        }
+        var codigoItem = (item.join(' ').match(/\b(\d{5,7})\b/) || [])[1] || '';
+        var descricaoItem = item.join(' ')
+          .replace(codigoItem, '').replace(/\s+/g, ' ')
+          .replace(/^[-—\s]+|[-—\s]+$/g, '').trim();
+        var materialItem = codigoItem
+          ? (descricaoItem ? codigoItem + ' — ' + descricaoItem : codigoItem)
+          : descricaoItem;
+        if (materialItem && materiais.indexOf(materialItem) < 0) materiais.push(materialItem);
+      }
+      return { equipamentos: equipamentos, materiais: materiais };
+    }
     for (var i = 0; i < linhas.length; i++) {
       var linha = linhas[i];
       if (/^aviso/i.test(linha)) break; // equipamento autorizado não conta
