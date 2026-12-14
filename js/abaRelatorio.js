@@ -286,14 +286,33 @@
     return null;
   }
 
-  function extrairOT(texto) {
+  function extrairOT(texto, doTopo) {
     var tipo = '';
     for (var i = 0; i < TITULOS.length; i++) {
       if (TITULOS[i][0].test(texto)) { tipo = TITULOS[i][1]; break; }
     }
     texto = texto.replace(/central[^\n]*/gi, '').replace(/tel[eé]fono[^\n]*/gi, '');
-    var otM = texto.match(/\b(?:WD|MYSIM|MFTTH|FTTH)[\s_\-]*\d+\b/i) || texto.match(/\b\d{6,}\s*\.-\s*\d+\b/);
-    var ot = otM ? otM[0].replace(/\s+/g, '').replace(/^(WD|MYSIM)(?=\d)/i, '$1_').toUpperCase() : '';
+    // Número da OT na faixa laranja: a leitura troca letras parecidas
+    // (WD lido WO/W0, 0 lido O, 1 lido l/I). Aceitar essas trocas e
+    // separadores variados, normalizando para o formato certo.
+    var ot = '';
+    var otM = texto.match(/\b(W[DO0]|MYS[I1]M|MFTT\s?H|FTT\s?H)[\s_\-.:]*([0-9OQIl]{5,})\b/i);
+    if (otM) {
+      var prefixo = otM[1].replace(/\s+/g, '').toUpperCase()
+        .replace(/^W[O0]$/, 'WD').replace('MYS1M', 'MYSIM');
+      var digitos = otM[2].replace(/[OQ]/gi, '0').replace(/[Il]/g, '1');
+      ot = (prefixo === 'WD' || prefixo === 'MYSIM')
+        ? prefixo + '_' + digitos : prefixo + digitos;
+    } else {
+      var numM = texto.match(/\b(\d{6,})\s*\.\s*-\s*(\d+)\b/) ||
+        texto.match(/\b(\d{7,})\s*[-.]\s*(\d)\b/);
+      if (numM) ot = numM[1] + '.-' + numM[2];
+      else if (doTopo) {
+        // No topo, número longo sozinho é o da OT (a Central já saiu)
+        var solto = texto.match(/\b\d{7,}\b/);
+        if (solto) ot = solto[0];
+      }
+    }
     var cita = texto.match(/cita[^0-9]{0,40}(\d{2})[\/-](\d{2})[\/-](\d{4})/i);
     var qualquer = texto.match(/(\d{2})[\/-](\d{2})[\/-](\d{4})/);
     var m = cita || qualquer;
@@ -424,10 +443,32 @@
         canvas.height = Math.round(img.height * 0.28) * 2;
         var ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, img.width, img.height * 0.28, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(function (blob) {
-          window.Tesseract.recognize(blob, 'spa').then(function (res) {
-            resolve((res.data && res.data.text) || '');
-          }).catch(function () { resolve(''); });
+        function reconhecer(cnv) {
+          return new Promise(function (res2) {
+            cnv.toBlob(function (blob) {
+              if (!blob) return res2('');
+              window.Tesseract.recognize(blob, 'spa').then(function (res) {
+                res2((res.data && res.data.text) || '');
+              }).catch(function () { res2(''); });
+            });
+          });
+        }
+        reconhecer(canvas).then(function (texto1) {
+          // O número vai em branco sobre a faixa laranja: uma segunda
+          // leitura com limiar transforma-o em preto sobre branco.
+          try {
+            var dados = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            var px = dados.data;
+            for (var k = 0; k < px.length; k += 4) {
+              var lum = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
+              var v = lum > 200 ? 0 : 255;
+              px[k] = px[k + 1] = px[k + 2] = v;
+            }
+            ctx.putImageData(dados, 0, 0);
+          } catch (e) {}
+          reconhecer(canvas).then(function (texto2) {
+            resolve(texto1 + '\n' + texto2);
+          });
         });
       };
       img.onerror = function () { resolve(''); };
@@ -455,7 +496,7 @@
             var dados = extrairOT(texto);
             if (!dados.ot) {
               return lerTopo(ficheiro).then(function (topo) {
-                var d2 = extrairOT(topo);
+                var d2 = extrairOT(topo, true);
                 if (d2.ot) dados.ot = d2.ot;
                 if (!dados.tipo && d2.tipo) dados.tipo = d2.tipo;
                 registos.push({
