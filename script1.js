@@ -3438,8 +3438,8 @@ function gerarPDF(comDesconto = false) {
         const equipamentoDoAdicional = (add) => {
             const nome = String(add.nome || '').toLowerCase();
             let categoria = '';
-            if (/stb|deco|4k|infinito|android|kaon|caid/.test(nome) || Math.abs((parseFloat(add.valor) || 0) - 6.5) < 0.001) categoria = 'Deco';
-            else if (/mesh|repetidor|extens/.test(nome)) categoria = 'Mesh';
+            if (/stb|deco|4k|infinit[oy]|android|kaon|caid/.test(nome) || Math.abs((parseFloat(add.valor) || 0) - 6.5) < 0.001) categoria = 'Deco';
+            else if (/mesh|repetidor|repetido|extens/.test(nome)) categoria = 'Mesh';
             else if (/router|\bont\b|\bonu\b|livebox|arcadyan/.test(nome)) categoria = 'Router';
             else if (/chip|tarjeta|sim/.test(nome)) categoria = 'Chip';
             if (!categoria) return '';

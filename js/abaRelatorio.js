@@ -279,9 +279,9 @@
   function categoriaEquipamento(nome) {
     var n = nome.toLowerCase();
     if (/mando|control remoto/.test(n)) return null; // mando vai para materiais
-    if (/extensi[óo]n wifi|repetidor|mesh/.test(n)) return 'Mesh';
+    if (/extensi[óo]n wifi|repetidor|repetido|extensor|repeater|mesh/.test(n)) return 'Mesh';
     if (/tarjeta|sim\s*4g|mm\s*b2c/.test(n)) return 'Chip';
-    if (/\bstb\b|deco|4k|android|kaon|infinito|caid/.test(n)) return 'Deco';
+    if (/\bstb\b|deco|4k|android|kaon|infinit[oy]|caid/.test(n)) return 'Deco';
     if (/router|\bont\b|\bonu\b|arcadyan|livebox|neba/.test(n)) return 'Router';
     return null;
   }
