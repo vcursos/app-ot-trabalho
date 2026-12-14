@@ -3428,9 +3428,9 @@ function gerarPDF(comDesconto = false) {
         };
 
         // Linha do adicional: só o equipamento desse adicional. No adicional
-        // STB/Deco/4K/Infinito (6,50) entra o serial/MAC/CAID do STB; sem
-        // STB identificado na foto, é reutilizado do cliente — nunca o
-        // serial/MAC do router repetido.
+        // STB/Deco/4K/Infinity (6,50) entra o serial/MAC/CAID do STB; sem
+        // número na foto, fica em branco — nunca o serial/MAC do router
+        // repetido nem texto no lugar do número.
         const equipamentosLista = (ot.equipamentos && ot.equipamentos.length > 0)
             ? ot.equipamentos.map(eq => (typeof eq === 'string') ? eq : (eq.mac || '')).filter(Boolean)
             : (ot.macEquipamento ? [ot.macEquipamento] : []);
@@ -3445,7 +3445,7 @@ function gerarPDF(comDesconto = false) {
             if (!categoria) return '';
             const seriais = equipamentosLista.filter(eq => equipamentosCategorias[eq] === categoria);
             if (seriais.length > 0) return normalizarTextoPDF(seriais.join(', '));
-            return categoria === 'Deco' ? 'Reutilizado cliente' : '';
+            return '';
         };
 
         const linhasAdicionais = adicionaisLista.map(add => ({
