@@ -3427,13 +3427,34 @@ function gerarPDF(comDesconto = false) {
             isAdicionalRow: false
         };
 
+        // Linha do adicional: só o equipamento desse adicional. No adicional
+        // STB/Deco/4K/Infinito (6,50) entra o serial/MAC/CAID do STB; sem
+        // STB identificado na foto, é reutilizado do cliente — nunca o
+        // serial/MAC do router repetido.
+        const equipamentosLista = (ot.equipamentos && ot.equipamentos.length > 0)
+            ? ot.equipamentos.map(eq => (typeof eq === 'string') ? eq : (eq.mac || '')).filter(Boolean)
+            : (ot.macEquipamento ? [ot.macEquipamento] : []);
+        const equipamentosCategorias = ot.equipamentosCategorias || {};
+        const equipamentoDoAdicional = (add) => {
+            const nome = String(add.nome || '').toLowerCase();
+            let categoria = '';
+            if (/stb|deco|4k|infinito|android|kaon|caid/.test(nome) || Math.abs((parseFloat(add.valor) || 0) - 6.5) < 0.001) categoria = 'Deco';
+            else if (/mesh|repetidor|extens/.test(nome)) categoria = 'Mesh';
+            else if (/router|\bont\b|\bonu\b|livebox|arcadyan/.test(nome)) categoria = 'Router';
+            else if (/chip|tarjeta|sim/.test(nome)) categoria = 'Chip';
+            if (!categoria) return '';
+            const seriais = equipamentosLista.filter(eq => equipamentosCategorias[eq] === categoria);
+            if (seriais.length > 0) return normalizarTextoPDF(seriais.join(', '));
+            return categoria === 'Deco' ? 'Reutilizado cliente' : '';
+        };
+
         const linhasAdicionais = adicionaisLista.map(add => ({
             data:        '',
             ot:          normalizarTextoPDF(ot.numeroOT || '-'),
             tipoTrab:    'Adicional',
             tipoServ:    add.nome,
             adicionais:  add.valor > 0 ? `Valor do adicional: ${formatarEuroPDF(add.valor)}` : 'Valor do adicional: incluído',
-            equipamentos,
+            equipamentos: equipamentoDoAdicional(add),
             observacoes: '',
             valor:       add.valor > 0 ? formatarEuroPDF(add.valor) : '',
             valorLiquido: add.valor > 0 ? formatarEuroPDF(aplicarDesconto(add.valor)) : '',

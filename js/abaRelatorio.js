@@ -281,7 +281,7 @@
     if (/mando|control remoto/.test(n)) return null; // mando vai para materiais
     if (/extensi[óo]n wifi|repetidor|mesh/.test(n)) return 'Mesh';
     if (/tarjeta|sim\s*4g|mm\s*b2c/.test(n)) return 'Chip';
-    if (/\bstb\b|deco|4k|android|kaon/.test(n)) return 'Deco';
+    if (/\bstb\b|deco|4k|android|kaon|infinito|caid/.test(n)) return 'Deco';
     if (/router|\bont\b|\bonu\b|arcadyan|livebox|neba/.test(n)) return 'Router';
     return null;
   }
@@ -301,7 +301,13 @@
   }
 
   function extrairMateriais(texto) {
-    var equipamentos = [], materiais = [];
+    var equipamentos = [], materiais = [], equipamentosDetalhe = [];
+    function adicionarEquipamento(serial, categoria) {
+      if (!serial) return;
+      if (equipamentos.indexOf(serial) < 0) equipamentos.push(serial);
+      if (!equipamentosDetalhe.some(function (e) { return e.serial === serial; }))
+        equipamentosDetalhe.push({ serial: serial, categoria: categoria || '' });
+    }
     var linhas = texto.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
     function serialDe(linha) {
       // Serial/MAC pode começar por letras (ARLT54673676) ou por números
@@ -348,11 +354,12 @@
         var item = grupos[g].filter(Boolean);
         if (!item.length) continue;
         if (item.some(function (l) { return /^aviso/i.test(l); })) break;
-        var ehEquipamento = item.some(function (l) { return categoriaEquipamento(l); });
+        var categoriaItem = '';
+        item.forEach(function (l) { if (!categoriaItem) categoriaItem = categoriaEquipamento(l) || ''; });
         var serialItem = '';
         item.forEach(function (l) { if (!serialItem) serialItem = serialDe(l); });
-        if (ehEquipamento) {
-          if (serialItem && equipamentos.indexOf(serialItem) < 0) equipamentos.push(serialItem);
+        if (categoriaItem) {
+          adicionarEquipamento(serialItem, categoriaItem);
           continue;
         }
         var codigoItem = (item.join(' ').match(/\b(\d{5,7})\b/) || [])[1] || '';
@@ -364,7 +371,7 @@
           : descricaoItem;
         if (materialItem && materiais.indexOf(materialItem) < 0) materiais.push(materialItem);
       }
-      return { equipamentos: equipamentos, materiais: materiais };
+      return { equipamentos: equipamentos, materiais: materiais, equipamentosDetalhe: equipamentosDetalhe };
     }
     for (var i = 0; i < linhas.length; i++) {
       var linha = linhas[i];
@@ -375,7 +382,7 @@
         var serial = serialDe(linha) || serialDe(linhas[i + 1]);
         if (!serial && !linhaIgnorada(linhas[i + 1])) serial = serialDe(linhas[i + 2]);
         if (serial) {
-          if (equipamentos.indexOf(serial) < 0) equipamentos.push(serial);
+          adicionarEquipamento(serial, cat);
           if (serialDe(linhas[i + 1]) === serial) i++;
         }
         continue;
@@ -398,7 +405,7 @@
         materiais.push(linha.replace(/\s*\(\d+\)\s*$/, ''));
       }
     }
-    return { equipamentos: equipamentos, materiais: materiais };
+    return { equipamentos: equipamentos, materiais: materiais, equipamentosDetalhe: equipamentosDetalhe };
   }
 
   function dataPrint(ficheiro) {
@@ -453,13 +460,13 @@
                 if (!dados.tipo && d2.tipo) dados.tipo = d2.tipo;
                 registos.push({
                   dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
-                  ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: []
+                  ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: [], equipamentosDetalhe: []
                 });
               });
             }
             registos.push({
               dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
-              ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: []
+              ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: [], equipamentosDetalhe: []
             });
           } else {
             var mat = extrairMateriais(texto);
@@ -467,6 +474,8 @@
               var ultimo = registos[registos.length - 1];
               ultimo.equipamentos.push.apply(ultimo.equipamentos, mat.equipamentos);
               ultimo.materiais.push.apply(ultimo.materiais, mat.materiais);
+              ultimo.equipamentosDetalhe = (ultimo.equipamentosDetalhe || [])
+                .concat(mat.equipamentosDetalhe || []);
             } else {
               // Foto só de materiais/equipamentos, sem a foto da OT neste
               // envio: entra na última OT registada, em vez de ser ignorada.
@@ -480,7 +489,8 @@
                   dataOrdem: ultima.dataOrdem || '',
                   ot: ultima.ot || ultima.numeroOT,
                   tipo: ultima.tipo || ultima.tipoTrabalho || '',
-                  equipamentos: mat.equipamentos, materiais: mat.materiais
+                  equipamentos: mat.equipamentos, materiais: mat.materiais,
+                  equipamentosDetalhe: mat.equipamentosDetalhe || []
                 });
               } else {
                 materiaisSemOT = true;
@@ -647,7 +657,8 @@
   function lerTabela() {
     return registos.map(function (r) {
       return [r.dataPrint, r.dataOrdem, r.ot, r.tipo,
-        r.equipamentos.join('\n') || '—', r.materiais.join('\n') || '—'];
+        r.equipamentos.join('\n') || '—', r.materiais.join('\n') || '—',
+        r.equipamentosDetalhe || []];
     });
   }
 
@@ -726,9 +737,13 @@
       if (!mesImportado) mesImportado = existente
         ? String(existente.data || '').slice(0, 7)
         : dataISO(l[1] || l[0]).slice(0, 7);
+      var categoriasNovos = {};
+      (l[6] || []).forEach(function (e) { if (e.serial) categoriasNovos[e.serial] = e.categoria || ''; });
       if (existente) {
         // OT já criada: completa só o que falta (equipamentos/materiais)
         existente.equipamentos = unirUnicos(existente.equipamentos, l[4]);
+        existente.equipamentosCategorias = Object.assign(
+          {}, existente.equipamentosCategorias || {}, categoriasNovos);
         existente.materiaisUsados = unirMateriais(existente.materiaisUsados, l[5]);
         existente.observacoes = String(existente.observacoes || '')
           .replace(/\s*Importada do print em [^.]*\.[^.]*\./g, '')
@@ -744,17 +759,21 @@
             .map(function (m) { return { nome: m }; });
           reg.materiais = unirMateriais(matGuardados, l[5])
             .map(function (m) { return m.nome || m; }).join('\n') || '—';
+          reg.equipamentosCategorias = Object.assign(
+            {}, reg.equipamentosCategorias || {}, categoriasNovos);
           reg.dataPrint = l[0];
           if (l[1]) reg.dataOrdem = l[1];
           if (l[3]) reg.tipo = l[3];
         }
         else guardados.push({ dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
-          equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString() });
+          equipamentos: l[4], materiais: l[5], equipamentosCategorias: categoriasNovos,
+          guardadoEm: new Date().toISOString() });
         duplicadas++; return;
       }
       guardados.push({
         dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3],
-        equipamentos: l[4], materiais: l[5], guardadoEm: new Date().toISOString()
+        equipamentos: l[4], materiais: l[5], equipamentosCategorias: categoriasNovos,
+        guardadoEm: new Date().toISOString()
       });
       ordens.push({
         id: Date.now() + importadas,
@@ -766,6 +785,7 @@
         valorServicoBase: 0, pontosServico: 0, pontosAdicional: 0,
         multiplicador: '', valorMultiplicador: 0,
         equipamentos: l[4] && l[4] !== '—' ? l[4].split('\n') : [],
+        equipamentosCategorias: categoriasNovos,
         materiaisUsados: materiaisObjetos(l[5]),
         tipoTrabalho: l[3] || '-',
         observacoes: '',
