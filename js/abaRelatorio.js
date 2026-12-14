@@ -454,14 +454,14 @@
           });
         }
         reconhecer(canvas).then(function (texto1) {
-          // O número vai em branco sobre a faixa laranja: uma segunda
-          // leitura com limiar transforma-o em preto sobre branco.
+          // O número vai a preto sobre a faixa laranja: uma segunda
+          // leitura só com os pixels pretos (texto) sobre branco
+          // isola o número da faixa e do cartão verde.
           try {
             var dados = ctx.getImageData(0, 0, canvas.width, canvas.height);
             var px = dados.data;
             for (var k = 0; k < px.length; k += 4) {
-              var lum = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
-              var v = lum > 200 ? 0 : 255;
+              var v = Math.max(px[k], px[k + 1], px[k + 2]) < 120 ? 0 : 255;
               px[k] = px[k + 1] = px[k + 2] = v;
             }
             ctx.putImageData(dados, 0, 0);
@@ -499,6 +499,12 @@
                 var d2 = extrairOT(topo, true);
                 if (d2.ot) dados.ot = d2.ot;
                 if (!dados.tipo && d2.tipo) dados.tipo = d2.tipo;
+                if (!dados.ot) {
+                  // Último recurso: o técnico escreve o número, para o
+                  // print sozinho nunca ficar sem adicionar.
+                  var manual = prompt('Não li o número da OT neste print. Escreve o número da OT:', '');
+                  if (manual && manual.trim()) dados.ot = manual.trim().toUpperCase();
+                }
                 registos.push({
                   dataPrint: dataPrint(ficheiro), dataOrdem: dados.dataOrdem,
                   ot: dados.ot, tipo: dados.tipo, equipamentos: [], materiais: [], equipamentosDetalhe: []
