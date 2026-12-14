@@ -554,9 +554,21 @@
         (r.materiais.length ? r.materiais.map(function (m) { return String(m).replace(/\s*\(\d+\)\s*$/, ''); }).join('<br>') : '—') + '</div></div>';
     }).join('') || '<p>Ainda sem prints lidos.</p>';
   }
+  function registoVazio(r) {
+    var semOT = !String(r.ot || '').trim() || String(r.ot).trim() === '-';
+    var semEquip = !String(r.equipamentos || '').trim() || String(r.equipamentos).trim() === '—';
+    var semMat = !String(r.materiais || '').trim() || String(r.materiais).trim() === '—';
+    return semOT && semEquip && semMat;
+  }
+  function mesDoRegisto(r) {
+    var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/) ||
+      String(r.dataPrint || '').match(/(\d{2})\/(\d{4})$/);
+    return m ? m[2] + '-' + m[1] : 'sem-data';
+  }
   function guardadosAtuais() {
     var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
     if (!guardados.length) guardados = JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]');
+    guardados = guardados.filter(function (r) { return !registoVazio(r); });
     guardados.forEach(function (r) {
       r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
       r.dataPrint = String(r.dataPrint || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
@@ -570,15 +582,18 @@
     var modal = document.createElement('div');
     modal.id = 'relModalHistorico';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;overflow:auto;padding:16px';
-    var meses = Array.from(new Set(guardados.map(function (r) {
-      var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
-      return m ? m[2] + '-' + m[1] : 'sem-data';
-    }))).sort().reverse();
-    var mesSel = window._mesRelatorio || meses[0] || '';
+    var meses = Array.from(new Set(guardados.map(mesDoRegisto))).sort(function (a, b) {
+      if (a === 'sem-data') return 1;
+      if (b === 'sem-data') return -1;
+      return b.localeCompare(a);
+    });
+    var mesAtual = new Date().toISOString().slice(0, 7);
+    var mesSel = (window._mesRelatorio && meses.indexOf(window._mesRelatorio) >= 0)
+      ? window._mesRelatorio
+      : (meses.indexOf(mesAtual) >= 0 ? mesAtual : (meses[0] || ''));
     window._mesRelatorio = mesSel;
     var visiveis = guardados.map(function (r, i) { return { r: r, i: i }; }).filter(function (x) {
-      var m = String(x.r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
-      return (m ? m[2] + '-' + m[1] : 'sem-data') === mesSel;
+      return mesDoRegisto(x.r) === mesSel;
     });
     modal.innerHTML = '<div style="background:#fff;border-radius:14px;padding:14px;max-width:640px;margin:16px auto;font-size:14px">' +
       '<p style="font-size:18px;font-weight:700">📅 Mês <select id="relMes" style="font-size:19px;padding:12px 16px;border-radius:10px;width:60%">' + meses.map(function (m) {
@@ -611,8 +626,7 @@
     if (btnMes) btnMes.addEventListener('click', function () {
       if (!confirm('Apagar todos os relatórios deste mês? Os outros meses ficam.')) return;
       guardados = guardados.filter(function (r) {
-        var m = String(r.dataOrdem || '').match(/(\d{2})\/(\d{4})$/);
-        return (m ? m[2] + '-' + m[1] : 'sem-data') !== mesSel;
+        return mesDoRegisto(r) !== mesSel;
       });
       var ap2 = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
       visiveis.forEach(function (x) { ap2.push(String(x.r.ot).toUpperCase()); });
@@ -728,10 +742,12 @@
     var linhas = lerTabela();
     if (!linhas.length) return estado('relEstadoGuardar', 'Nada para guardar ainda.', true);
     
-    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+    var guardados = guardadosAtuais();
     var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
-    var importadas = 0, duplicadas = 0, debitados = 0, mesImportado = '';
+    var importadas = 0, duplicadas = 0, debitados = 0, semOT = 0, mesImportado = '';
     linhas.forEach(function (l) {
+      // Foto onde não se leu o número da OT não cria registo vazio
+      if (!String(l[2] || '').trim()) { semOT++; return; }
       var jaRelatorio = guardados.some(function (g) { return normOT(g.ot) === normOT(l[2]); });
       var existente = ordens.find(function (o) { return otDuplicada(l[2], [o]); });
       if (!mesImportado) mesImportado = existente
@@ -827,6 +843,7 @@
       'Importadas para Ordens de Trabalho: ' + importadas +
       (duplicadas ? '. OT já existente atualizada: ' + duplicadas : '') +
       (debitados ? '. Materiais debitados do almoxarifado: ' + debitados : '') +
+      (semOT ? '. Foto sem número de OT lido, não registada: ' + semOT : '') +
       '. Confirma o valor do serviço em Ordens de Trabalho.');
     registos = []; mostrar();
   }
