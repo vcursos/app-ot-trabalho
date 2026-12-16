@@ -25,7 +25,8 @@ import {
   getDoc,
   setDoc,
   onSnapshot,
-  serverTimestamp
+  serverTimestamp,
+  enableIndexedDbPersistence
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   getStorage,
@@ -51,6 +52,9 @@ const STORAGE_KEYS = [
   'premiosFestivosPorDia',
   'historicoOTPorMes',
   'controlePrints',
+  'controlePrintsApagados',
+  'materiaisEstoque',
+  'registroDiaAtual',
   'configuracaoVeiculo',
   'tabelasCustomizadas',
   'multiplicadores',
@@ -73,7 +77,7 @@ function getLocalSnapshot() {
   const snap = {};
   for (const k of STORAGE_KEYS) {
     let fallback;
-    if (k === 'configuracaoVeiculo' || k === 'tabelasCustomizadas' || k === 'multiplicadores') {
+    if (k === 'configuracaoVeiculo' || k === 'tabelasCustomizadas' || k === 'multiplicadores' || k === 'registroDiaAtual') {
       fallback = null;
     } else if (k.endsWith('PorMes') || k.endsWith('PorDia')) {
       fallback = {};
@@ -92,6 +96,18 @@ function applySnapshotToLocalStorage(snapshot) {
       localStorage.setItem(k, JSON.stringify(snapshot[k]));
     }
   }
+}
+
+// Alteração local ainda não confirmada na nuvem: nunca pode ser
+// sobrescrita pelo remoto ao reabrir (era a causa de "voltar dias atrás").
+function marcarLocalPorEnviar(quando) {
+  try {
+    localStorage.setItem('__syncLocalUpdatedAt', quando || new Date().toISOString());
+    localStorage.setItem('__syncDirty', '1');
+  } catch {}
+}
+function localPorEnviar() {
+  try { return localStorage.getItem('__syncDirty') === '1'; } catch { return false; }
 }
 
 function saveSessionCache(uid, email) {
@@ -121,7 +137,7 @@ function mergePreferNewest(localSnap, remoteSnap) {
   const remoteAt = remoteSnap?.meta?.updatedAt ? new Date(remoteSnap.meta.updatedAt).getTime() : 0;
 
   if (localAt && remoteAt) {
-    return remoteAt >= localAt ? remoteSnap : localSnap;
+    return remoteAt > localAt ? remoteSnap : localSnap;
   }
 
   if (remoteSnap && Object.keys(remoteSnap).length > 0) return remoteSnap;
@@ -203,6 +219,9 @@ export class FirebaseSync {
     this._app = initializeApp(firebaseConfig);
     this._auth = getAuth(this._app);
     this._db = getFirestore(this._app);
+    // Fila de escrita persistente: um save feito ao fechar a app fica
+    // guardado no aparelho e é enviado na próxima abertura/rede.
+    try { await enableIndexedDbPersistence(this._db); } catch {}
     this._storage = getStorage(this._app);
 
     let persistenceOk = false;
@@ -520,6 +539,12 @@ export class FirebaseSync {
         return;
       }
 
+      if (localPorEnviar()) {
+        // Há salvamento local por enviar: é o mais recente deste aparelho.
+        // Não aplicar o remoto por cima; o push a seguir envia-o.
+        this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
+        return;
+      }
       const localData = getLocalSnapshot();
       const localUpdatedAt = localStorage.getItem('__syncLocalUpdatedAt') || null;
       const localWrap = { meta: { updatedAt: localUpdatedAt || '1970-01-01T00:00:00.000Z' }, data: localData };
@@ -555,7 +580,7 @@ export class FirebaseSync {
       }
 
       const merged = mergePreferNewest(localWrap, remote);
-      if (merged === localWrap) {
+      if (merged === localWrap || localPorEnviar()) {
         await this.pushLocal(reason);
       }
     } catch {
@@ -578,10 +603,7 @@ export class FirebaseSync {
 
   _computeHash(obj) {
     try {
-      return String(
-        (JSON.stringify(obj).length || 0) + ':' +
-        (obj?.meta?.updatedAt || '')
-      );
+      return JSON.stringify(obj);
     } catch {
       return '';
     }
@@ -607,15 +629,13 @@ export class FirebaseSync {
         if (!snap.exists()) return;
 
         const remote = snap.data();
-        const local = { ...getLocalSnapshot(), meta: { updatedAt: new Date().toISOString() } };
-        const merged = mergePreferNewest(local, remote);
-
-        const choseRemote = merged === remote;
-        if (choseRemote) {
-          applySnapshotToLocalStorage(remote?.data || {});
-          this.onRemoteApplied(remote?.data || {});
-          this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
-        }
+        if (localPorEnviar()) return; // salvamento local por enviar tem prioridade
+        const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z';
+        if (remote?.meta?.updatedAt && remote.meta.updatedAt <= localAt) return; // eco do próprio envio ou remoto velho
+        applySnapshotToLocalStorage(remote?.data || {});
+        try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
+        this.onRemoteApplied(remote?.data || {});
+        this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
       },
       (err) => {
         console.warn('Listener Firestore falhou:', err);
@@ -625,30 +645,57 @@ export class FirebaseSync {
   }
 
   async pushLocal(reason = 'change') {
+    // Marca já (síncrono) que há salvamento local por enviar, mesmo sem
+    // sessão/rede: ao reabrir, o remoto velho não sobrescreve este estado.
+    // Flush/auto sem alteração pendente não envia nada (não sobrescrever
+    // dados mais novos de outro aparelho com uma cópia velha deste).
+    if (/^(flush|auto)/.test(String(reason)) && !localPorEnviar()) return;
+    if (!/^(auto|init|login|session|force)/.test(String(reason))) {
+      marcarLocalPorEnviar(new Date().toISOString());
+    }
     if (!this._initialized || !this._uid) return;
 
-    const data = getLocalSnapshot();
-    const now = new Date().toISOString();
-    const payload = {
-      meta: {
-        updatedAt: now,
-        updatedReason: reason,
-        serverUpdatedAt: serverTimestamp()
-      },
-      data
-    };
+    // Coalescer rajadas de alterações; flush/manual envia já.
+    const imediato = /manual|flush|force|login|init|session|config-offline|auto/.test(String(reason));
+    if (!imediato) {
+      clearTimeout(this._pushTimer);
+      this._pushTimer = setTimeout(() => { this._pushNow(reason).catch(() => {}); }, 800);
+      return;
+    }
+    clearTimeout(this._pushTimer);
+    await this._pushNow(reason);
+  }
 
-    const h = this._computeHash(payload);
-    if (h && h === this._lastPushedHash) return;
-    this._lastPushedHash = h;
-
+  async _pushNow(reason = 'change') {
+    if (!this._initialized || !this._uid) return;
+    if (this._pushing) { this._pushQueued = reason; return; }
+    this._pushing = true;
     try {
+      const data = getLocalSnapshot();
+      const carimbo = localStorage.getItem('__syncLocalUpdatedAt') || new Date().toISOString();
+      const payload = {
+        meta: { updatedAt: carimbo, updatedReason: reason, serverUpdatedAt: serverTimestamp() },
+        data
+      };
+      const h = this._computeHash(data);
+      if (h && h === this._lastPushedHash && !localPorEnviar()) return;
       await setDoc(this._docRef(), payload, { merge: true });
-      try { localStorage.setItem('__syncLocalUpdatedAt', now); } catch {}
-      this.onStatus({ state: 'pushed', at: now, reason });
+      this._lastPushedHash = h;
+      // Só limpa o "por enviar" se nada mudou durante o envio.
+      if ((localStorage.getItem('__syncLocalUpdatedAt') || '') === carimbo) {
+        try { localStorage.removeItem('__syncDirty'); } catch {}
+      }
+      this.onStatus({ state: 'pushed', at: carimbo, reason });
     } catch (e) {
+      // Mantém __syncDirty: tenta de novo ao reabrir, voltar a rede ou fechar.
       console.warn('Falha ao enviar remoto:', e);
       this.onStatus({ state: 'push-error', error: this._formatError(e) });
+    } finally {
+      this._pushing = false;
+      if (this._pushQueued) {
+        const r = this._pushQueued; this._pushQueued = null;
+        this._pushNow(r).catch(() => {});
+      }
     }
   }
 
@@ -704,6 +751,23 @@ export class FirebaseSync {
       onStatus
     });
 
+    // Salvar sempre ao fechar/sair: registar já, antes do init terminar.
+    if (typeof document !== 'undefined') {
+      const flush = () => {
+        try { window.__firebaseSync?.pushLocal('flush-hide'); } catch {}
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flush();
+      });
+      window.addEventListener('pagehide', flush);
+      window.addEventListener('beforeunload', flush);
+      window.addEventListener('online', () => {
+        try {
+          if (localStorage.getItem('__syncDirty') === '1') window.__firebaseSync?.pushLocal('flush-online');
+        } catch {}
+      });
+    }
+
     await window.__firebaseSync.init();
 
     window.uploadFotoParaNuvem = async function (file, otId) {
@@ -714,17 +778,6 @@ export class FirebaseSync {
       if (!window.__firebaseSync) return false;
       return await window.__firebaseSync.removerFoto(caminho);
     };
-
-    if (typeof document !== 'undefined') {
-      const autoSave = () => {
-        try { window.salvarAgora?.(true); } catch {}
-      };
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') autoSave();
-      });
-      window.addEventListener('beforeunload', autoSave);
-      window.addEventListener('pagehide', autoSave);
-    }
 
     try { window.__syncReady = true; } catch {}
   } catch (e) {

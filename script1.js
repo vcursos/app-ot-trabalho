@@ -8,6 +8,7 @@ window.fotosOTAtual = window.fotosOTAtual || []; // Fotos anexadas à OT em edi�
 // ==================== ALMOXARIFADO (Materiais/Equipamentos em estoque) ====================
 function salvarMateriaisEstoque() {
     localStorage.setItem('materiaisEstoque', JSON.stringify(materiaisEstoque));
+    notificarMudancaParaSync('materiaisEstoque');
     if (typeof atualizarPainelInicial === 'function') atualizarPainelInicial();
 }
 
@@ -1061,6 +1062,12 @@ window.syncForcarAgora = async function() {
 })();
 
 function notificarMudancaParaSync(motivo) {
+    // Registar já o salvamento local por enviar, mesmo sem sessão/rede,
+    // para o remoto velho não o sobrescrever ao reabrir a app.
+    try {
+        localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
+        localStorage.setItem('__syncDirty', '1');
+    } catch {}
     try {
         if (window.__firebaseSync && typeof window.__firebaseSync.pushLocal === 'function') {
             window.__firebaseSync.pushLocal(motivo || 'change');
@@ -1320,6 +1327,9 @@ window.__syncCallbacks = {
             ordensTrabalho = JSON.parse(localStorage.getItem('ordensTrabalho')) || [];
             historicoOTPorMes = JSON.parse(localStorage.getItem('historicoOTPorMes')) || {};
             premiosFestivosPorDia = JSON.parse(localStorage.getItem('premiosFestivosPorDia')) || {};
+            materiaisEstoque = JSON.parse(localStorage.getItem('materiaisEstoque')) || [];
+            registrosLogistica = JSON.parse(localStorage.getItem('registrosLogistica')) || [];
+            registroDiaAtual = JSON.parse(localStorage.getItem('registroDiaAtual')) || null;
         } catch {}
         try {
             atualizarTabela();
@@ -1498,6 +1508,7 @@ function salvarConfiguracaoVeiculo() {
         consumo: (consumoInformado > 0) ? consumoInformado : 0
     };
     localStorage.setItem('configuracaoVeiculo', JSON.stringify(config));
+    notificarMudancaParaSync('configuracaoVeiculo');
 }
 
 function carregarConfiguracaoVeiculo() {
@@ -5100,6 +5111,7 @@ function salvarRegistroDiaAtual() {
         }
         
         localStorage.setItem('registroDiaAtual', JSON.stringify(registroDiaAtual));
+        notificarMudancaParaSync('registroDiaAtual');
     }
 }
 
