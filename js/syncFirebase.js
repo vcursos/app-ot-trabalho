@@ -58,8 +58,13 @@ const STORAGE_KEYS = [
   'configuracaoVeiculo',
   'tabelasCustomizadas',
   'multiplicadores',
-  'tiposTrabalhoCustom'
+  'tiposTrabalhoCustom',
+  'appMoeda',
+  'appIdioma'
 ];
+
+// Chaves guardadas como texto simples (não JSON) no localStorage
+const STRING_KEYS = ['appMoeda', 'appIdioma'];
 
 // Opções que o utilizador pode alterar sem ter conta
 const CONFIG_KEYS = ['tabelasCustomizadas', 'multiplicadores', 'tiposTrabalhoCustom'];
@@ -76,6 +81,10 @@ function safeParse(json, fallback) {
 function getLocalSnapshot() {
   const snap = {};
   for (const k of STORAGE_KEYS) {
+    if (STRING_KEYS.includes(k)) {
+      snap[k] = localStorage.getItem(k);
+      continue;
+    }
     let fallback;
     if (k === 'configuracaoVeiculo' || k === 'tabelasCustomizadas' || k === 'multiplicadores' || k === 'registroDiaAtual') {
       fallback = null;
@@ -93,7 +102,12 @@ function applySnapshotToLocalStorage(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return;
   for (const k of STORAGE_KEYS) {
     if (Object.prototype.hasOwnProperty.call(snapshot, k)) {
-      localStorage.setItem(k, JSON.stringify(snapshot[k]));
+      if (STRING_KEYS.includes(k)) {
+        if (snapshot[k] == null) localStorage.removeItem(k);
+        else localStorage.setItem(k, String(snapshot[k]));
+      } else {
+        localStorage.setItem(k, JSON.stringify(snapshot[k]));
+      }
     }
   }
 }
@@ -108,6 +122,44 @@ function marcarLocalPorEnviar(quando) {
 }
 function localPorEnviar() {
   try { return localStorage.getItem('__syncDirty') === '1'; } catch { return false; }
+}
+
+// Hash do último estado confirmado na nuvem (push ok ou remoto aplicado).
+// Serve para reconhecer um "dirty" falso: marcado sem os dados terem
+// mudado desde a última sincronização (ex.: guardar ao abrir a app).
+function hashSnapshotAtual() {
+  try { return JSON.stringify(getLocalSnapshot()); } catch { return ''; }
+}
+function registarHashSincronizado() {
+  try { localStorage.setItem('__syncLastHash', hashSnapshotAtual()); } catch {}
+}
+function limparDirtySeSemMudanca() {
+  if (!localPorEnviar()) return false;
+  try {
+    const ultimo = localStorage.getItem('__syncLastHash');
+    if (ultimo && ultimo === hashSnapshotAtual()) {
+      localStorage.removeItem('__syncDirty');
+      // O carimbo era falso (sem mudança real): não pode continuar a
+      // parecer mais novo que os dados do outro aparelho.
+      localStorage.setItem('__syncLocalUpdatedAt', '1970-01-01T00:00:00.000Z');
+      return true;
+    }
+  } catch {}
+  return false;
+}
+// O dirty local só tem prioridade se o salvamento local for mais novo
+// que o remoto. Se o outro aparelho guardou depois (remoto mais novo),
+// o remoto ganha — senão um dirty preso neste aparelho bloqueava para
+// sempre a restauração dos dados do outro aparelho.
+function dirtyBloqueiaRemoto(remoteUpdatedAt) {
+  if (!localPorEnviar()) return false;
+  if (limparDirtySeSemMudanca()) return false;
+  const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '';
+  if (remoteUpdatedAt && localAt && remoteUpdatedAt > localAt) {
+    try { localStorage.removeItem('__syncDirty'); } catch {}
+    return false;
+  }
+  return true;
 }
 
 function saveSessionCache(uid, email) {
@@ -539,8 +591,8 @@ export class FirebaseSync {
         return;
       }
 
-      if (localPorEnviar()) {
-        // Há salvamento local por enviar: é o mais recente deste aparelho.
+      if (dirtyBloqueiaRemoto(remote?.meta?.updatedAt)) {
+        // Há salvamento local por enviar mais novo que o remoto.
         // Não aplicar o remoto por cima; o push a seguir envia-o.
         this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
         return;
@@ -556,6 +608,7 @@ export class FirebaseSync {
       if (shouldApplyRemote) {
         applySnapshotToLocalStorage(remote.data || {});
         try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
+        registarHashSincronizado();
         this.onRemoteApplied(remote.data || {});
         this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
       } else {
@@ -571,6 +624,7 @@ export class FirebaseSync {
     try {
       if (!this._initialized || !this._uid) return;
       const remote = await this.fetchRemoteOnce();
+      limparDirtySeSemMudanca();
       const localData = getLocalSnapshot();
       const localWrap = { meta: { updatedAt: localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z' }, data: localData };
 
@@ -629,11 +683,12 @@ export class FirebaseSync {
         if (!snap.exists()) return;
 
         const remote = snap.data();
-        if (localPorEnviar()) return; // salvamento local por enviar tem prioridade
+        if (dirtyBloqueiaRemoto(remote?.meta?.updatedAt)) return; // salvamento local mais novo por enviar tem prioridade
         const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z';
         if (remote?.meta?.updatedAt && remote.meta.updatedAt <= localAt) return; // eco do próprio envio ou remoto velho
         applySnapshotToLocalStorage(remote?.data || {});
         try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
+        registarHashSincronizado();
         this.onRemoteApplied(remote?.data || {});
         this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
       },
@@ -672,7 +727,8 @@ export class FirebaseSync {
     this._pushing = true;
     try {
       const data = getLocalSnapshot();
-      const carimbo = localStorage.getItem('__syncLocalUpdatedAt') || new Date().toISOString();
+      let carimbo = localStorage.getItem('__syncLocalUpdatedAt') || new Date().toISOString();
+      if (carimbo.startsWith('1970-')) carimbo = new Date().toISOString();
       const payload = {
         meta: { updatedAt: carimbo, updatedReason: reason, serverUpdatedAt: serverTimestamp() },
         data
@@ -681,6 +737,7 @@ export class FirebaseSync {
       if (h && h === this._lastPushedHash && !localPorEnviar()) return;
       await setDoc(this._docRef(), payload, { merge: true });
       this._lastPushedHash = h;
+      try { localStorage.setItem('__syncLastHash', h); } catch {}
       // Só limpa o "por enviar" se nada mudou durante o envio.
       if ((localStorage.getItem('__syncLocalUpdatedAt') || '') === carimbo) {
         try { localStorage.removeItem('__syncDirty'); } catch {}

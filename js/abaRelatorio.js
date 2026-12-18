@@ -74,10 +74,10 @@
     el('relIdioma').value = localStorage.getItem('appIdioma') || 'pt';
     el('relMoeda').value = localStorage.getItem('appMoeda') || '€';
     el('relIdioma').addEventListener('change', function () {
-      localStorage.setItem('appIdioma', this.value); aplicarIdiomaMoeda();
+      localStorage.setItem('appIdioma', this.value); aplicarIdiomaMoeda(); if (typeof window.notificarMudancaParaSync === 'function') window.notificarMudancaParaSync('appIdioma');
     });
     el('relMoeda').addEventListener('change', function () {
-      localStorage.setItem('appMoeda', this.value); aplicarIdiomaMoeda();
+      localStorage.setItem('appMoeda', this.value); aplicarIdiomaMoeda(); if (typeof window.notificarMudancaParaSync === 'function') window.notificarMudancaParaSync('appMoeda');
     });
     aplicarIdiomaMoeda();
         
