@@ -1104,8 +1104,13 @@ function garantirOTNoHistorico(ot) {
 
 function sincronizarHistoricoComOTsAtuais() {
     try {
+        // Só guardar/notificar sync se algo mudou mesmo. Guardar sempre ao
+        // abrir marcava este aparelho como "alterado agora" (dirty+carimbo),
+        // o que bloqueava o pull e empurrava a cópia velha deste aparelho
+        // por cima dos dados novos do outro aparelho.
+        const antes = JSON.stringify(historicoOTPorMes);
         ordensTrabalho.forEach(garantirOTNoHistorico);
-        salvarHistoricoOT();
+        if (JSON.stringify(historicoOTPorMes) !== antes) salvarHistoricoOT();
     } catch (e) {
         console.warn('Falha ao sincronizar histórico:', e);
     }
