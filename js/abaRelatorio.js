@@ -330,22 +330,36 @@
     var linhas = texto.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
     function serialDe(linha) {
       // Serial/MAC pode começar por letras (ARLT54673676) ou por números
-      // (101081F6E786, MAC da ONT ZTE): token longo com letras e números.
+      // (101081F6E786, MAC da ONT ZTE; 237027351935, serial do Deco):
+      // é a linha abaixo da descrição, sozinha no cartão. Token dentro
+      // da descrição costuma ser o modelo (SAGEMCOM DCTIW3930, ZTE
+      // F6640) e nunca pode ganhar da linha do serial: embutido na
+      // descrição só conta token longo (10+), e a linha sozinha tem
+      // prioridade (ver serialForteDe).
       // MAC com separadores (10:10:81:F6:E7:86) entra sem separadores.
-      var texto = String(linha || '');
+      var texto = String(linha || '').trim();
       var mac = texto.match(/(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}/);
       if (mac) return mac[0].replace(/[:-]/g, '').toUpperCase();
       var tokens = texto.match(/[A-Za-z0-9]{8,}/g) || [];
       for (var t = 0; t < tokens.length; t++) {
-        if (/[A-Za-z]/.test(tokens[t]) && /\d/.test(tokens[t])) return tokens[t].toUpperCase();
+        var sozinho = tokens[t] === texto;
         if (/^\d{9,}$/.test(tokens[t])) return tokens[t];
+        if (/[A-Za-z]/.test(tokens[t]) && /\d/.test(tokens[t]) &&
+            (sozinho || tokens[t].length >= 10)) return tokens[t].toUpperCase();
       }
       var comHifen = texto.match(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g) || [];
       for (var h = 0; h < comHifen.length; h++) {
         var limpo = comHifen[h].replace(/-/g, '');
-        if (limpo.length >= 8 && /[A-Za-z]/.test(limpo) && /\d/.test(limpo)) return limpo.toUpperCase();
+        if (limpo.length >= 10 && /[A-Za-z]/.test(limpo) && /\d/.test(limpo)) return limpo.toUpperCase();
       }
       return '';
+    }
+    function serialForteDe(linha) {
+      // Linha que é só o serial/MAC (abaixo da descrição do cartão).
+      var texto = String(linha || '').trim();
+      var serial = serialDe(texto);
+      return serial && (serial === texto.toUpperCase() ||
+        /^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(texto)) ? serial : '';
     }
     function linhaIgnorada(linha) {
       return /materiales de la actuaci|eliminar material|^unidades\b/i.test(linha || '');
@@ -374,9 +388,14 @@
         if (!item.length) continue;
         if (item.some(function (l) { return /^aviso/i.test(l); })) break;
         var categoriaItem = '';
-        item.forEach(function (l) { if (!categoriaItem) categoriaItem = categoriaEquipamento(l) || ''; });
+        // Mando é material mesmo que a descrição diga "DECO 4K".
+        if (!item.some(function (l) { return /mando|control remoto/i.test(l); }))
+          item.forEach(function (l) { if (!categoriaItem) categoriaItem = categoriaEquipamento(l) || ''; });
         var serialItem = '';
-        item.forEach(function (l) { if (!serialItem) serialItem = serialDe(l); });
+        // Primeiro a linha do serial sozinha; só sem ela é que um token
+        // embutido na descrição pode contar (modelo não é serial).
+        item.forEach(function (l) { if (!serialItem) serialItem = serialForteDe(l); });
+        if (!serialItem) item.forEach(function (l) { if (!serialItem) serialItem = serialDe(l); });
         if (categoriaItem) {
           adicionarEquipamento(serialItem, categoriaItem);
           continue;
@@ -398,7 +417,9 @@
       if (linhaIgnorada(linha)) continue;
       var cat = categoriaEquipamento(linha);
       if (cat) {
-        var serial = serialDe(linha) || serialDe(linhas[i + 1]);
+        var serial = serialForteDe(linhas[i + 1]) ||
+          (!linhaIgnorada(linhas[i + 1]) ? serialForteDe(linhas[i + 2]) : '') ||
+          serialDe(linha) || serialDe(linhas[i + 1]);
         if (!serial && !linhaIgnorada(linhas[i + 1])) serial = serialDe(linhas[i + 2]);
         if (serial) {
           adicionarEquipamento(serial, cat);
