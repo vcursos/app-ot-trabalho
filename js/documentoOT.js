@@ -34,19 +34,115 @@
     return saida;
   }
 
-  function nomeMaterial(item) {
+  // Nome resumido do material só para apresentação no PDF/Excel (pedido do
+  // Luís em 2026-12-21). Não altera o nome guardado nem o almoxarifado.
+  // Cabos mantêm tipo + metragem; tarjeta mantém a marca; o resto fica só
+  // com a palavra principal. Desconhecido mantém o nome original.
+  function normalizarNome(nome) {
+    return String(nome || '').toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function formatarMetragem(valor) {
+    var numero = parseFloat(String(valor).replace(',', '.'));
+    if (!(numero > 0)) return '';
+    var texto = (Math.round(numero * 100) / 100).toString().replace('.', ',');
+    return texto + 'm';
+  }
+
+  function metragemDoNome(nomeNorm) {
+    var m = nomeNorm.match(/(\d+(?:[.,]\d+)?)\s*(?:metros?|mts?|m)\b/);
+    return m ? formatarMetragem(m[1]) : '';
+  }
+
+  // Devolve { texto, consumiuQuantidade } ou null se não houver resumo.
+  function resumirMaterial(nome, quantidade, unidade) {
+    var n = normalizarNome(nome);
+    var qtd = parseFloat(quantidade) || 0;
+    var unidadeNorm = normalizarNome(unidade).trim();
+
+    // Tarjeta + marca (antes de qualquer palavra genérica).
+    if (/\btarjeta\b|\bsim\b|mm\s*b2c/.test(n)) {
+      var marca = '';
+      if (/pepephone/.test(n)) marca = 'Pepephone';
+      else if (/telecable/.test(n)) marca = 'Telecable';
+      else if (/yoigo/.test(n)) marca = 'Yoigo';
+      else if (/mas\s*movil|\bmm\b/.test(n)) marca = 'MásMóvil';
+      return { texto: marca ? 'Tarjeta ' + marca : 'Tarjeta', consumiuQuantidade: false };
+    }
+
+    // Mando é material mesmo que a descrição diga "Deco 4K"; roseta e
+    // retenedor ganham de palavras de cabo genéricas ("roseta interior").
+    if (/\bmando\b|control remoto/.test(n)) return { texto: 'Mando', consumiuQuantidade: false };
+    if (/\broseta\b/.test(n)) return { texto: 'Roseta', consumiuQuantidade: false };
+    if (/\bretenedor\b|\bretentor\b/.test(n)) return { texto: 'Retenedor', consumiuQuantidade: false };
+
+    // Cabos/acometidas: tipo + metragem. "Acometida Prodigy" é Prodigy.
+    var tipoCabo = '';
+    if (/\bprodigy\b/.test(n)) tipoCabo = 'Prodigy';
+    else if (/\bste\b/.test(n)) tipoCabo = 'STE';
+    else if (/\binterior\b/.test(n) &&
+      (metragemDoNome(n) || /\b(cabo|cable|fibra|acometida)\b/.test(n) || n.replace(/^\d{5,7}\s*[-—]?\s*/, '').trim() === 'interior')) {
+      tipoCabo = 'Interior';
+    } else if (/\bacometidas?\b/.test(n)) tipoCabo = 'Acometidas';
+    if (tipoCabo) {
+      var metragem = metragemDoNome(n);
+      var consumiu = false;
+      if (!metragem && qtd > 1 &&
+          (/^(m|metro|metros|mts?)$/.test(unidadeNorm) || qtd >= 5)) {
+        // Sem metragem no nome, a quantidade de um cabo é a metragem
+        // (unidade em metros, ou valor alto demais para ser unidades).
+        metragem = formatarMetragem(qtd);
+        consumiu = !!metragem;
+      }
+      return {
+        texto: metragem ? tipoCabo + ' ' + metragem : tipoCabo,
+        consumiuQuantidade: consumiu
+      };
+    }
+
+    if (/equipo\s+extension|extension\s+wifi|\bextensor\b|\brepetidor\b|\brepetido\b|\bmesh\b/.test(n)) {
+      return { texto: 'Mesh', consumiuQuantidade: false };
+    }
+    if (/\bkaon\b|\bdeco\b|\bstb\b|\bandroid\b|infinit[oy]|\bcaid\b/.test(n)) {
+      return { texto: 'Deco', consumiuQuantidade: false };
+    }
+    if (/\bont\b|\bonu\b|\brouter\b|\blivebox\b|\barcadyan\b/.test(n)) {
+      return { texto: 'Router', consumiuQuantidade: false };
+    }
+    return null;
+  }
+
+  function registroMaterial(item) {
     var nome = item && typeof item === 'object' ? (item.nome || item.descricao || item.codigo || '') : item;
     nome = String(nome || '').trim();
     var qtd = item && typeof item === 'object' ? (parseFloat(item.quantidade) || 0) : 0;
-    if (!qtd) qtd = parseInt((nome.match(/\((\d+)\)\s*$/) || [])[1] || '1', 10);
-    nome = nome.replace(/\s*\(\d+\)\s*$/, '').trim();
-    if (!nome || nome === '—') return '';
-    return qtd > 1 ? nome + ' (' + qtd + ')' : nome;
+    if (!qtd) qtd = parseFloat(((nome.match(/\((\d+(?:[.,]\d+)?)\)\s*$/) || [])[1] || '1').replace(',', '.'));
+    nome = nome.replace(/\s*\(\d+(?:[.,]\d+)?\)\s*$/, '').trim();
+    if (!nome || nome === '—') return null;
+    var unidade = item && typeof item === 'object' ? (item.unidade || '') : '';
+    var resumo = resumirMaterial(nome, qtd, unidade);
+    var texto;
+    if (resumo) {
+      texto = resumo.texto;
+      if (!resumo.consumiuQuantidade && qtd > 1) texto += ' (' + formatarQuantidade(qtd) + ')';
+    } else {
+      texto = qtd > 1 ? nome + ' (' + formatarQuantidade(qtd) + ')' : nome;
+    }
+    // Deduplicação pela identidade do registo: mesmo código = mesmo
+    // material vindo de duas fontes; sem código, só deduplica se o texto
+    // final for idêntico (metragens/quantidades diferentes ficam).
+    var codigo = nome.match(/^\d{5,7}\b/);
+    return { texto: texto, chave: codigo ? 'cod:' + codigo[0] : 'txt:' + texto.toLowerCase() };
   }
 
-  function chaveMaterial(nome) {
-    var codigo = String(nome || '').match(/^\d{5,7}\b/);
-    return codigo ? codigo[0] : String(nome || '').replace(/\s*\(\d+\)\s*$/, '').trim().toLowerCase();
+  function formatarQuantidade(qtd) {
+    return (Math.round(qtd * 100) / 100).toString().replace('.', ',');
+  }
+
+  function nomeMaterial(item) {
+    var registro = registroMaterial(item);
+    return registro ? registro.texto : '';
   }
 
   function unirMateriais() {
@@ -54,11 +150,10 @@
     var saida = [];
     Array.prototype.forEach.call(arguments, function (fonte) {
       listaTexto(fonte).forEach(function (item) {
-        var nome = nomeMaterial(item);
-        var chave = chaveMaterial(nome);
-        if (!nome || !chave || vistos[chave]) return;
-        vistos[chave] = true;
-        saida.push(nome);
+        var registro = registroMaterial(item);
+        if (!registro || vistos[registro.chave]) return;
+        vistos[registro.chave] = true;
+        saida.push(registro.texto);
       });
     });
     return saida;
@@ -218,6 +313,8 @@
     limparEquipamento: limparEquipamento,
     unirEquipamentos: unirEquipamentos,
     unirMateriais: unirMateriais,
+    resumirMaterial: resumirMaterial,
+    nomeMaterial: nomeMaterial,
     unirLinhasDocumento: unirLinhasDocumento,
     equipamentoDoAdicional: equipamentoDoAdicional,
     resumoDiasEspeciais: resumoDiasEspeciais,
