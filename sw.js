@@ -1,5 +1,5 @@
 // Aumente a versão quando publicar alterações para garantir atualização do PWA instalado
-const CACHE_NAME = 'ot-app-cache-v58';
+const CACHE_NAME = 'ot-app-cache-v60';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,9 @@ const ASSETS = [
   './script1.js',
   './limpar-dados.html',
   './js/servicosMOI.js',
+  './js/documentoOT.js',
   './js/abaRelatorio.js',
+  './js/syncMerge.js',
   './logo.png',
   './manifest.webmanifest'
 ];

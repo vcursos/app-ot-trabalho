@@ -547,8 +547,7 @@
             } else {
               // Foto só de materiais/equipamentos, sem a foto da OT neste
               // envio: entra na última OT registada, em vez de ser ignorada.
-              var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-              if (!guardados.length) guardados = JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]');
+              var guardados = guardadosAtuais();
               var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
               var ultima = guardados[guardados.length - 1] || ordens[ordens.length - 1];
               if (ultima && (ultima.ot || ultima.numeroOT)) {
@@ -634,9 +633,20 @@
     return m ? m[2] + '-' + m[1] : 'sem-data';
   }
   function guardadosAtuais() {
-    var guardados = JSON.parse(localStorage.getItem('controlePrints') || '[]');
-    if (!guardados.length) guardados = JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]');
-    guardados = guardados.filter(function (r) { return !registoVazio(r); });
+    // Backup só entra se a chave principal nem existir. Lista principal
+    // vazia pode ser apagamento legítimo/sincronizado: o backup velho não
+    // pode ressuscitar registos antigos.
+    var bruto = localStorage.getItem('controlePrints');
+    var guardados = bruto === null
+      ? JSON.parse(localStorage.getItem('controlePrintsBackup') || '[]')
+      : JSON.parse(bruto || '[]');
+    var apagados = {};
+    JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]').forEach(function (ot) {
+      apagados[normOT(ot)] = true;
+    });
+    guardados = guardados.filter(function (r) {
+      return !registoVazio(r) && !apagados[normOT(r.ot || r.numeroOT)];
+    });
     guardados.forEach(function (r) {
       r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
       r.dataPrint = String(r.dataPrint || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
@@ -683,6 +693,10 @@
     function salvarLista() {
       localStorage.setItem('controlePrints', JSON.stringify(guardados)); localStorage.setItem('controlePrintsBackup', JSON.stringify(guardados));
       localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());
+      localStorage.setItem('__syncDirty', '1');
+      if (typeof window.notificarMudancaParaSync === 'function') {
+        try { window.notificarMudancaParaSync('relatorio-guardados'); } catch (e) {}
+      }
       modal.remove(); mostrarHistorico();
     }
     modal.querySelector('#relFecharHistorico').addEventListener('click', function () { modal.remove(); });
@@ -919,14 +933,17 @@
   function linhasDocumento() {
     var guardados = guardadosAtuais();
     var atuais = lerTabela().map(function (l) {
-      return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5] };
+      return { dataPrint: l[0], dataOrdem: l[1], ot: l[2], tipo: l[3], equipamentos: l[4], materiais: l[5],
+        equipamentosCategorias: (l[6] || []).reduce(function (acc, e) {
+          if (e.serial) acc[e.serial] = e.categoria || '';
+          return acc;
+        }, {}) };
     });
-    var vistos = {};
-    return guardados.concat(atuais).filter(function (r) {
-      var chave = normOT(r.ot) + '|' + r.dataPrint + '|' + r.equipamentos;
-      if (vistos[chave]) return false;
-      vistos[chave] = true; return true;
-    });
+    var ordens = JSON.parse(localStorage.getItem('ordensTrabalho') || '[]');
+    // Unir por OT prints guardados/prévia + ordem: materiais e equipamentos
+    // adicionados depois na ordem entram no PDF/Excel, sem duplicar e sem
+    // descartar a linha nova por ter os mesmos equipamentos.
+    return window.DocumentoOT.unirLinhasDocumento(guardados, atuais, ordens);
   }
   function baixarPdf() {
     var linhas = linhasDocumento();
@@ -944,6 +961,29 @@
       styles: { fontSize: 9, cellPadding: 3 },
       headStyles: { fillColor: [249, 115, 22] }
     });
+    var ordensResumo = linhas.map(function (r) {
+      return r.ordem || { dataOrdem: r.dataOrdem, dataPrint: r.dataPrint };
+    });
+    var premiosPorDia = JSON.parse(localStorage.getItem('premiosFestivosPorDia') || '{}');
+    var multiplicadores = JSON.parse(localStorage.getItem('multiplicadores') || '{}');
+    var resumo = window.DocumentoOT.resumoDiasEspeciais(ordensResumo, premiosPorDia, multiplicadores);
+    if (resumo.dias.length) {
+      var moeda = localStorage.getItem('appMoeda') || '€';
+      var formatar = function (valor) { return moeda + ' ' + valor.toFixed(2).replace('.', ','); };
+      var y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 22) + 10;
+      if (y > 165) { doc.addPage('landscape'); y = 16; }
+      doc.setFontSize(13);
+      doc.text('Sábados, domingos e festivos trabalhados', 14, y);
+      doc.autoTable({
+        startY: y + 4,
+        head: [['Data', 'Tipo', 'OTs', 'Plus/incentivo']],
+        body: resumo.dias.map(function (d) {
+          return [d.data, d.tipo, d.ordens, formatar(d.plus)];
+        }).concat([['', 'Total do plus', '', formatar(resumo.totalPlus)]]),
+        styles: { fontSize: 9, cellPadding: 3 },
+        headStyles: { fillColor: [79, 70, 229] }
+      });
+    }
     doc.save('controle-ots-fechadas.pdf');
   }
 

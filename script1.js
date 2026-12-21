@@ -2465,6 +2465,80 @@ function salvarDados() {
     notificarMudancaParaSync('ordensTrabalho');
 }
 
+// Data principal da OT (campo `data`, o mesmo mostrado na tabela).
+// Aceita os formatos usados pelo app: YYYY-MM-DD, ISO com hora e DD/MM/YYYY.
+function timestampDataOT(ot) {
+    const bruto = String((ot && ot.data) || '').trim();
+    if (!bruto) return null;
+    let ano, mes, dia;
+    let m = bruto.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) {
+        ano = Number(m[1]); mes = Number(m[2]); dia = Number(m[3]);
+    } else if ((m = bruto.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/))) {
+        dia = Number(m[1]); mes = Number(m[2]); ano = Number(m[3]);
+    } else {
+        const t = Date.parse(bruto);
+        return Number.isNaN(t) ? null : t;
+    }
+    const t = Date.UTC(ano, mes - 1, dia);
+    const d = new Date(t);
+    // Rejeita datas impossíveis (ex.: 31/02) em vez de deixar rolar de mês.
+    if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) return null;
+    return t;
+}
+
+// Ordena a base da data mais antiga para a mais recente. A tabela mostra
+// a mais recente primeiro (ordemExibicaoOTs), então a tela fica
+// recente -> antiga. Empates mantêm a ordem relativa e ordens sem
+// data válida vão para o fim, sem sumir.
+function ordenarOrdensPorData(lista) {
+    return (Array.isArray(lista) ? lista : [])
+        .map((ot, indice) => ({ ot, indice, t: timestampDataOT(ot) }))
+        .sort((a, b) => {
+            if (a.t === null && b.t === null) return a.indice - b.indice;
+            if (a.t === null) return 1;
+            if (b.t === null) return -1;
+            return (a.t - b.t) || (a.indice - b.indice);
+        })
+        .map(item => item.ot);
+}
+
+// Ordem de exibição da tabela: mais recente primeiro. Se a base já está
+// organizada por data, empates mantêm a ordem relativa e sem-data vai
+// para o fim da tela; senão, mantém o comportamento atual (inverter a
+// lista), só empurrando sem-data para o fim.
+function ordemExibicaoOTs(lista) {
+    const itens = (Array.isArray(lista) ? lista : [])
+        .map((ot, indice) => ({ ot, indice, t: timestampDataOT(ot) }));
+    const validos = itens.filter(item => item.t !== null);
+    const baseOrganizada = validos.every((item, i) => i === 0 || validos[i - 1].t <= item.t);
+    if (baseOrganizada) {
+        return itens.sort((a, b) => {
+            if (a.t === null && b.t === null) return a.indice - b.indice;
+            if (a.t === null) return 1;
+            if (b.t === null) return -1;
+            return (b.t - a.t) || (a.indice - b.indice);
+        }).map(item => item.ot);
+    }
+    const invertida = [...itens].reverse();
+    return [...invertida.filter(item => item.t !== null),
+            ...invertida.filter(item => item.t === null)].map(item => item.ot);
+}
+
+function organizarOrdensPorData() {
+    const ordenadas = ordenarOrdensPorData(ordensTrabalho);
+    const mudou = ordenadas.some((ot, i) => ot !== ordensTrabalho[i]);
+    if (mudou) {
+        ordensTrabalho = ordenadas;
+        // Edição real: persiste e sincroniza pelo mecanismo existente.
+        salvarDados();
+    }
+    // Rerenderiza mantendo a busca/filtros que já estavam na tela.
+    const termo = (document.getElementById('pesquisaMAC')?.value || '').trim();
+    if (termo) pesquisarPorMAC();
+    else aplicarFiltros();
+}
+
 function atualizarTabela(filtrarMes = null) {
     const tbody = document.getElementById('corpoTabela');
     tbody.innerHTML = '';
@@ -2493,7 +2567,7 @@ function atualizarTabela(filtrarMes = null) {
         return;
     }
     
-    otsFiltradas.reverse().forEach(ot => {
+    ordemExibicaoOTs(otsFiltradas).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -2926,7 +3000,7 @@ function aplicarFiltros() {
         return;
     }
     
-    otsFiltradas.reverse().forEach(ot => {
+    ordemExibicaoOTs(otsFiltradas).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -2964,7 +3038,10 @@ function aplicarFiltros() {
             <td><small>${ot.adicional ? ot.adicional : '-'}</small></td>
             <td>${servicoCell}</td>
             <td><strong style="color: #27ae60;">€ ${ot.valorServico.toFixed(2)}</strong></td>
-            <td><button class="btn-delete" onclick="deletarOT(${ot.id})">🗑️</button></td>
+            <td>
+                <button class="btn-edit" onclick="editarOT(${ot.id})" title="Editar">✏️</button>
+                <button class="btn-delete" onclick="deletarOT(${ot.id})" title="Excluir">🗑️</button>
+            </td>
         `;
         
         tbody.appendChild(tr);
@@ -2996,7 +3073,7 @@ function pesquisarPorMAC() {
         return;
     }
     
-    resultados.reverse().forEach(ot => {
+    ordemExibicaoOTs(resultados).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -3037,7 +3114,10 @@ function pesquisarPorMAC() {
             <td><small>${ot.adicional ? ot.adicional : '-'}</small></td>
             <td>${servicoCell}</td>
             <td><strong style="color: #27ae60;">€ ${ot.valorServico.toFixed(2)}</strong></td>
-            <td><button class="btn-delete" onclick="deletarOT(${ot.id})">🗑️</button></td>
+            <td>
+                <button class="btn-edit" onclick="editarOT(${ot.id})" title="Editar">✏️</button>
+                <button class="btn-delete" onclick="deletarOT(${ot.id})" title="Excluir">🗑️</button>
+            </td>
         `;
         
         tbody.appendChild(tr);
@@ -3156,7 +3236,8 @@ function normalizarTextoPDF(valor) {
 
 function formatarEuroPDF(valor) {
     const n = parseFloat(valor) || 0;
-    return `€ ${n.toFixed(2).replace('.', ',')}`;
+    const moeda = localStorage.getItem('appMoeda') || '€';
+    return `${moeda} ${n.toFixed(2).replace('.', ',')}`;
 }
 
 function obterOpcoesPremioMarcadas(ot, { incluirForaHora = false } = {}) {
@@ -3325,10 +3406,12 @@ function gerarPDF(comDesconto = false) {
     // Tabela — espelha exactamente o que está visível em "Ordens de Trabalho"
     const tableData = otsMes.flatMap(ot => {
         // Equipamentos (omitir coluna se todos vazios — tratado depois com hasEquip)
-        const equipamentosRaw = (ot.equipamentos && ot.equipamentos.length > 0)
-            ? ot.equipamentos.map(eq => (typeof eq === 'string') ? eq : (eq.mac || '')).filter(Boolean).join(', ')
-            : (ot.macEquipamento || '');
-        const equipamentos = normalizarTextoPDF(equipamentosRaw);
+        const equipamentos = normalizarTextoPDF(window.DocumentoOT
+            ? window.DocumentoOT.unirEquipamentos(ot.equipamentos, ot.macEquipamento ? [ot.macEquipamento] : []).join(', ')
+            : '');
+        const materiais = normalizarTextoPDF(window.DocumentoOT
+            ? window.DocumentoOT.unirMateriais(ot.materiaisUsados).join(', ')
+            : '');
 
         // Adicionais (novo layout: cada adicional em linha própria abaixo da OT)
         const normalizarCodigoServico = (texto) => {
@@ -3437,6 +3520,7 @@ function gerarPDF(comDesconto = false) {
             tipoServ:    tipoServicoTexto,
             adicionais:  adicionaisLista.length > 0 ? `Possui ${adicionaisLista.length} adicional(is)` : '',
             equipamentos,
+            materiais,
             observacoes: normalizarTextoPDF(ot.observacoes || ''),
             valor:       formatarEuroPDF(ot.valorServico),
             valorLiquido: formatarEuroPDF(aplicarDesconto(parseFloat(ot.valorServico) || 0)),
@@ -3451,18 +3535,9 @@ function gerarPDF(comDesconto = false) {
             ? ot.equipamentos.map(eq => (typeof eq === 'string') ? eq : (eq.mac || '')).filter(Boolean)
             : (ot.macEquipamento ? [ot.macEquipamento] : []);
         const equipamentosCategorias = ot.equipamentosCategorias || {};
-        const equipamentoDoAdicional = (add) => {
-            const nome = String(add.nome || '').toLowerCase();
-            let categoria = '';
-            if (/stb|deco|4k|infinit[oy]|android|kaon|caid/.test(nome) || Math.abs((parseFloat(add.valor) || 0) - 6.5) < 0.001) categoria = 'Deco';
-            else if (/mesh|repetidor|repetido|extens/.test(nome)) categoria = 'Mesh';
-            else if (/router|\bont\b|\bonu\b|livebox|arcadyan/.test(nome)) categoria = 'Router';
-            else if (/chip|tarjeta|sim/.test(nome)) categoria = 'Chip';
-            if (!categoria) return '';
-            const seriais = equipamentosLista.filter(eq => equipamentosCategorias[eq] === categoria);
-            if (seriais.length > 0) return normalizarTextoPDF(seriais.join(', '));
-            return '';
-        };
+        const equipamentoDoAdicional = (add) => window.DocumentoOT
+            ? normalizarTextoPDF(window.DocumentoOT.equipamentoDoAdicional(ot, add))
+            : '';
 
         const linhasAdicionais = adicionaisLista.map(add => ({
             data:        '',
@@ -3471,6 +3546,7 @@ function gerarPDF(comDesconto = false) {
             tipoServ:    add.nome,
             adicionais:  add.valor > 0 ? `Valor do adicional: ${formatarEuroPDF(add.valor)}` : 'Valor do adicional: incluído',
             equipamentos: equipamentoDoAdicional(add),
+            materiais: '',
             observacoes: '',
             valor:       add.valor > 0 ? formatarEuroPDF(add.valor) : '',
             valorLiquido: add.valor > 0 ? formatarEuroPDF(aplicarDesconto(add.valor)) : '',
@@ -3482,6 +3558,7 @@ function gerarPDF(comDesconto = false) {
 
     // Verificar se alguma OT tem equipamentos ou observações (só incluir colunas se existirem dados)
     const hasEquip  = tableData.some(r => r.equipamentos);
+    const hasMat    = tableData.some(r => r.materiais);
     const hasObs    = tableData.some(r => r.observacoes);
     const hasAdic   = tableData.some(r => r.adicionais);
 
@@ -3489,6 +3566,7 @@ function gerarPDF(comDesconto = false) {
     const head = ['Data', 'OT', 'Tipo de Trabalho', 'Tipo de Serviço'];
     if (hasAdic)  head.push('Adicionais');
     if (hasEquip) head.push('Equipamentos');
+    if (hasMat)   head.push('Materiais');
     if (hasObs)   head.push('Observações');
     head.push('Valor');
     head.push('Líquido');
@@ -3497,6 +3575,7 @@ function gerarPDF(comDesconto = false) {
         const row = [r.data, r.ot, r.tipoTrab, r.tipoServ];
         if (hasAdic)  row.push(r.adicionais);
         if (hasEquip) row.push(r.equipamentos);
+        if (hasMat)   row.push(r.materiais);
         if (hasObs)   row.push(r.observacoes);
         row.push(r.valor);
         row.push(r.valorLiquido || '');
@@ -3508,11 +3587,12 @@ function gerarPDF(comDesconto = false) {
     let col = 0;
     colWidths[col++] = { cellWidth: 22 }; // Data
     colWidths[col++] = { cellWidth: 18 }; // OT
-    colWidths[col++] = { cellWidth: 27 }; // Tipo de Trabalho
-    colWidths[col++] = { cellWidth: 42 }; // Tipo de Serviço
-    if (hasAdic)  colWidths[col++] = { cellWidth: 34 }; // Adicionais
-    if (hasEquip) colWidths[col++] = { cellWidth: 34 }; // Equipamentos
-    if (hasObs)   colWidths[col++] = { cellWidth: 40 }; // Observações
+    colWidths[col++] = { cellWidth: 25 }; // Tipo de Trabalho
+    colWidths[col++] = { cellWidth: 36 }; // Tipo de Serviço
+    if (hasAdic)  colWidths[col++] = { cellWidth: 30 }; // Adicionais
+    if (hasEquip) colWidths[col++] = { cellWidth: 32 }; // Equipamentos
+    if (hasMat)   colWidths[col++] = { cellWidth: 38 }; // Materiais
+    if (hasObs)   colWidths[col++] = { cellWidth: 32 }; // Observações
     colWidths[col++] = { cellWidth: 21, fontStyle: 'bold' }; // Valor
     colWidths[col++] = { cellWidth: 21, fontStyle: 'bold' }; // Líquido
     
@@ -3555,45 +3635,25 @@ function gerarPDF(comDesconto = false) {
     // Resumo
     const totalValor = otsMes.reduce((sum, ot) => sum + ot.valorServico, 0);
     
-    // PRÉMIOS DE SAÍDA: Sábado, Domingo e Festivo (1x por dia)
-    // Coletar prémios por dia (apenas 1x por dia, como nas OTs)
-    const premiosSaidaPorDia = {};
-    otsMes.forEach(ot => {
-        const dataISO = getDataISO(ot.data);
-
-        const premioSab = parseFloat(ot.premioSabadoAplicado) || 0;
-        const premioDom = parseFloat(ot.premioDomingoAplicado) || 0;
-        const premioFest = parseFloat(ot.premioFestivoAplicado) || 0;
-        const totalDia = premioSab + premioDom + premioFest;
-
-        const tipoPremio = (premioSab > 0)
-            ? 'Sáb'
-            : (premioDom > 0)
-                ? 'Dom'
-                : (premioFest > 0 && ot.otFestivo)
-                    ? 'Festivo + Bônus'
-                    : (premioFest > 0)
-                        ? 'Bônus'
-                        : '';
-        const opcoesMarcadas = obterOpcoesPremioMarcadas(ot).join(', ') || '-';
-
-        if (!(totalDia > 0)) return;
-
-        const atual = premiosSaidaPorDia[dataISO];
-        if (!atual || totalDia >= (atual.total || 0)) {
-            premiosSaidaPorDia[dataISO] = {
-                sabado: premioSab,
-                domingo: premioDom,
-                festivo: premioFest,
-                total: totalDia,
-                tipo: tipoPremio,
-                opcoes: opcoesMarcadas
-            };
-        }
-    });
-    
-    const diasPremio = Object.keys(premiosSaidaPorDia).sort();
-    const totalPremiosSaida = diasPremio.reduce((sum, d) => sum + (premiosSaidaPorDia[d]?.total || 0), 0);
+    // SÁBADOS, DOMINGOS E FESTIVOS TRABALHADOS + PLUS (1x por dia)
+    const multiplicadoresPDF = typeof obterMultiplicadores === 'function'
+        ? obterMultiplicadores()
+        : JSON.parse(localStorage.getItem('multiplicadores') || '{}');
+    const resumoDias = window.DocumentoOT
+        ? window.DocumentoOT.resumoDiasEspeciais(otsMes, premiosFestivosPorDia, multiplicadoresPDF)
+        : { dias: [], totalPlus: 0 };
+    const diasPremio = resumoDias.dias.map(d => d.dataISO);
+    const totalPremiosSaida = (() => {
+        const porDia = {};
+        otsMes.forEach(ot => {
+            const totalDia = (parseFloat(ot.premioSabadoAplicado) || 0) +
+                (parseFloat(ot.premioDomingoAplicado) || 0) +
+                (parseFloat(ot.premioFestivoAplicado) || 0);
+            const dataISO = getDataISO(ot.data);
+            if (totalDia > (porDia[dataISO] || 0)) porDia[dataISO] = totalDia;
+        });
+        return Object.values(porDia).reduce((sum, v) => sum + v, 0);
+    })();
 
     // BÔNUS POR OT FORA DE HORA — soma por OT individual
     const totalBonusForaHora = otsMes.reduce((sum, ot) => sum + (parseFloat(ot.bonusForaHoraAplicado) || 0), 0);
@@ -3634,27 +3694,24 @@ function gerarPDF(comDesconto = false) {
     doc.text(`Total de Pontos: ${totalPontos.toFixed(1)}`, 62, finalY);
     
     // Mostrar prémios de saída se houver
-    if (totalPremiosSaida > 0 || diasPremio.length > 0) {
-        finalY = iniciarNovaSecao('Resumo de Prémios de Saída');
+    if (diasPremio.length > 0) {
+        finalY = iniciarNovaSecao('Sábados, Domingos e Festivos Trabalhados');
         doc.setFontSize(11);
         doc.setFont('helvetica', 'normal');
-        doc.text(`Prémios de Saída (1x por dia): € ${totalPremiosSaida.toFixed(2)}`, 14, finalY);
+        doc.text(`Plus/incentivo (1x por dia): ${formatarEuroPDF(resumoDias.totalPlus)}`, 14, finalY);
 
         // Tabela separada: Data + Tipo + Valor (1x por dia)
-        const tablePremios = diasPremio.map(d => {
-            const p = premiosSaidaPorDia[d];
-            return [
-                formatarDataBRFromISODate(d),
-                p?.tipo || '-',
-                p?.opcoes || '-',
-                formatarEuroPDF(p?.total || 0)
-            ];
-        });
+        const tablePremios = resumoDias.dias.map(d => [
+            d.data,
+            d.tipo || '-',
+            d.ordens,
+            formatarEuroPDF(d.plus)
+        ]);
 
         if (temAutoTable) {
             doc.autoTable({
                 startY: finalY + 4,
-                head: [['Data', 'Tipo', 'Opções marcadas', 'Prémio']],
+                head: [['Data', 'Tipo', 'OTs', 'Plus/incentivo']],
                 body: tablePremios,
                 theme: 'striped',
                 headStyles: { fillColor: [79, 70, 229], textColor: [255, 255, 255] },
@@ -3662,9 +3719,9 @@ function gerarPDF(comDesconto = false) {
                 styles: { fontSize: 9, textColor: [31, 41, 55] },
                 columnStyles: {
                     0: { cellWidth: 30 },
-                    1: { cellWidth: 25 },
-                    2: { cellWidth: 50 },
-                    3: { cellWidth: 25, fontStyle: 'bold' }
+                    1: { cellWidth: 45 },
+                    2: { cellWidth: 20 },
+                    3: { cellWidth: 35, fontStyle: 'bold' }
                 }
             });
             finalY = doc.lastAutoTable.finalY + 8;
@@ -3672,11 +3729,10 @@ function gerarPDF(comDesconto = false) {
             // Fallback sem tabela: listar datas/valores como texto
             let y = finalY + 8;
             doc.setFontSize(10);
-            doc.text('Prémios de Saída:', 14, y);
+            doc.text('Sábados, domingos e festivos trabalhados:', 14, y);
             y += 6;
-            diasPremio.forEach(d => {
-                const p = premiosSaidaPorDia[d];
-                doc.text(`${formatarDataBRFromISODate(d)} (${p?.tipo || '-'} | ${p?.opcoes || '-'}) - ${formatarEuroPDF(p?.total || 0)}`, 14, y);
+            resumoDias.dias.forEach(d => {
+                doc.text(`${d.data} (${d.tipo || '-'} | ${d.ordens} OT(s)) - ${formatarEuroPDF(d.plus)}`, 14, y);
                 y += 5;
             });
             finalY = y;
