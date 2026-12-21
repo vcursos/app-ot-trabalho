@@ -35,6 +35,7 @@ import {
   getDownloadURL,
   deleteObject
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js';
+import { mesclarSnapshots, snapshotIgual } from './syncMerge.js?v=20261221-1';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDrXDix0uoEX6Cw9REZrNY3gMQgBlCLfYQ',
@@ -60,11 +61,12 @@ const STORAGE_KEYS = [
   'multiplicadores',
   'tiposTrabalhoCustom',
   'appMoeda',
-  'appIdioma'
+  'appIdioma',
+  'precoLitroPadrao'
 ];
 
 // Chaves guardadas como texto simples (não JSON) no localStorage
-const STRING_KEYS = ['appMoeda', 'appIdioma'];
+const STRING_KEYS = ['appMoeda', 'appIdioma', 'precoLitroPadrao'];
 
 // Opções que o utilizador pode alterar sem ter conta
 const CONFIG_KEYS = ['tabelasCustomizadas', 'multiplicadores', 'tiposTrabalhoCustom'];
@@ -110,6 +112,13 @@ function applySnapshotToLocalStorage(snapshot) {
       }
     }
   }
+  // O backup local acompanha o estado sincronizado: um backup velho nunca
+  // pode ressuscitar prints apagados/antigos quando a lista principal esvazia.
+  try {
+    if (Array.isArray(snapshot.controlePrints)) {
+      localStorage.setItem('controlePrintsBackup', JSON.stringify(snapshot.controlePrints));
+    }
+  } catch {}
 }
 
 // Alteração local ainda não confirmada na nuvem: nunca pode ser
@@ -151,15 +160,12 @@ function limparDirtySeSemMudanca() {
 // que o remoto. Se o outro aparelho guardou depois (remoto mais novo),
 // o remoto ganha — senão um dirty preso neste aparelho bloqueava para
 // sempre a restauração dos dados do outro aparelho.
-function dirtyBloqueiaRemoto(remoteUpdatedAt) {
-  if (!localPorEnviar()) return false;
-  if (limparDirtySeSemMudanca()) return false;
-  const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '';
-  if (remoteUpdatedAt && localAt && remoteUpdatedAt > localAt) {
-    try { localStorage.removeItem('__syncDirty'); } catch {}
-    return false;
-  }
-  return true;
+function limparDirtySincronizado(remoteUpdatedAt) {
+  try {
+    localStorage.removeItem('__syncDirty');
+    if (remoteUpdatedAt) localStorage.setItem('__syncLocalUpdatedAt', remoteUpdatedAt);
+  } catch {}
+  registarHashSincronizado();
 }
 
 function saveSessionCache(uid, email) {
@@ -182,18 +188,6 @@ function loadSessionCache() {
   } catch {
     return null;
   }
-}
-
-function mergePreferNewest(localSnap, remoteSnap) {
-  const localAt = localSnap?.meta?.updatedAt ? new Date(localSnap.meta.updatedAt).getTime() : 0;
-  const remoteAt = remoteSnap?.meta?.updatedAt ? new Date(remoteSnap.meta.updatedAt).getTime() : 0;
-
-  if (localAt && remoteAt) {
-    return remoteAt > localAt ? remoteSnap : localSnap;
-  }
-
-  if (remoteSnap && Object.keys(remoteSnap).length > 0) return remoteSnap;
-  return localSnap;
 }
 
 function hasAnyData(snapshot) {
@@ -228,7 +222,9 @@ export class FirebaseSync {
     this._uid = null;
     this._isAnonymous = true;
     this._unsub = null;
+    this._listenerUid = null;
     this._authUnsub = null;
+    this._syncAoVoltar = null;
     this._initialized = false;
 
     this._lastPushedHash = '';
@@ -342,6 +338,7 @@ export class FirebaseSync {
         if (!this._uid) {
           this._unsub?.();
           this._unsub = null;
+          this._listenerUid = null;
           this.onStatus({ state: 'logged-out', explicit: true });
           return;
         }
@@ -421,35 +418,36 @@ export class FirebaseSync {
     const anonRemote = await this._readDocForUid(prevAnonUid);
     const newRemote = await this._readDocForUid(newUid);
 
-    const localData = getLocalSnapshot();
+    let mergedData = getLocalSnapshot();
+    if (anonRemote?.data) {
+      mergedData = mesclarSnapshots(mergedData, anonRemote.data, {
+        localAt: localStorage.getItem('__syncLocalUpdatedAt') || '',
+        remotoAt: anonRemote?.meta?.updatedAt || ''
+      });
+    }
+    if (newRemote?.data) {
+      mergedData = mesclarSnapshots(mergedData, newRemote.data, {
+        localAt: localStorage.getItem('__syncLocalUpdatedAt') || '',
+        remotoAt: newRemote?.meta?.updatedAt || ''
+      });
+      if (snapshotIgual(mergedData, newRemote.data)) {
+        applySnapshotToLocalStorage(newRemote.data || {});
+        limparDirtySincronizado(newRemote?.meta?.updatedAt);
+        this.onRemoteApplied(newRemote.data || {});
+        return;
+      }
+    }
     const mergedPayload = {
       meta: {
         updatedAt: new Date().toISOString(),
         updatedReason: 'migrate',
         serverUpdatedAt: serverTimestamp()
       },
-      data: localData
+      data: mergedData
     };
-
-    if (anonRemote && anonRemote.data) {
-      const localWrap = { meta: { updatedAt: mergedPayload.meta.updatedAt } };
-      const choice = mergePreferNewest(localWrap, anonRemote);
-      if (choice === anonRemote) {
-        mergedPayload.data = anonRemote.data;
-      }
-    }
-
-    if (newRemote && newRemote.meta) {
-      const choice = mergePreferNewest(mergedPayload, newRemote);
-      if (choice === newRemote) {
-        applySnapshotToLocalStorage(newRemote.data || {});
-        this.onRemoteApplied(newRemote.data || {});
-        return;
-      }
-    }
-
     await this._writeDocForUid(newUid, mergedPayload);
     applySnapshotToLocalStorage(mergedPayload.data || {});
+    limparDirtySincronizado(mergedPayload.meta.updatedAt);
     this.onRemoteApplied(mergedPayload.data || {});
   }
 
@@ -581,6 +579,38 @@ export class FirebaseSync {
     }
   }
 
+  // Reconcilia local x remoto sem nunca deixar um aparelho velho vencer:
+  // mescla por registro; se o resultado é o remoto, aplica e limpa o dirty
+  // preso; se há registos locais que o remoto não tem, aplica a mescla e
+  // envia-a. Edição real pendente não é sobrescrita nem apaga o outro lado.
+  async _reconciliarRemoto(remote, reason = 'pull') {
+    if (!remote?.data) return false;
+    limparDirtySeSemMudanca();
+    const localData = getLocalSnapshot();
+    const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '';
+    const remoteAt = remote?.meta?.updatedAt || '';
+    if (!localPorEnviar() && remoteAt && localAt && remoteAt < localAt) return false;
+    const merged = mesclarSnapshots(localData, remote.data, { localAt, remotoAt: remoteAt });
+    const mudouLocal = !snapshotIgual(merged, localData);
+    if (snapshotIgual(merged, remote.data)) {
+      if (mudouLocal) {
+        applySnapshotToLocalStorage(remote.data || {});
+        this.onRemoteApplied(remote.data || {});
+      }
+      limparDirtySincronizado(remoteAt);
+      this._lastPushedHash = this._computeHash(remote.data || {});
+      this.onStatus({ state: 'remote-applied', at: remoteAt || null });
+      return true;
+    }
+    if (mudouLocal) {
+      applySnapshotToLocalStorage(merged);
+      this.onRemoteApplied(merged);
+    }
+    marcarLocalPorEnviar(localAt && localAt > remoteAt ? localAt : new Date().toISOString());
+    await this._pushNow(reason, merged);
+    return true;
+  }
+
   async _pullRemoteOnLoginBase() {
     try {
       if (!this._initialized || !this._uid) return;
@@ -590,30 +620,7 @@ export class FirebaseSync {
         this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
         return;
       }
-
-      if (dirtyBloqueiaRemoto(remote?.meta?.updatedAt)) {
-        // Há salvamento local por enviar mais novo que o remoto.
-        // Não aplicar o remoto por cima; o push a seguir envia-o.
-        this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
-        return;
-      }
-      const localData = getLocalSnapshot();
-      const localUpdatedAt = localStorage.getItem('__syncLocalUpdatedAt') || null;
-      const localWrap = { meta: { updatedAt: localUpdatedAt || '1970-01-01T00:00:00.000Z' }, data: localData };
-      const merged = mergePreferNewest(localWrap, remote);
-      const localHas = hasAnyData(localData);
-      const remoteHas = hasAnyData(remote.data);
-
-      const shouldApplyRemote = (remoteHas && !localHas) || (merged === remote);
-      if (shouldApplyRemote) {
-        applySnapshotToLocalStorage(remote.data || {});
-        try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
-        registarHashSincronizado();
-        this.onRemoteApplied(remote.data || {});
-        this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
-      } else {
-        this.onStatus({ state: 'ready', uid: this._uid, ...this.getUserInfo() });
-      }
+      await this._reconciliarRemoto(remote, 'pull-login');
     } catch (e) {
       console.warn('Falha ao puxar remoto no login:', e);
       this.onStatus({ state: 'read-error', error: this._formatError(e) });
@@ -623,23 +630,30 @@ export class FirebaseSync {
   async _pushLocalIfNewer(reason) {
     try {
       if (!this._initialized || !this._uid) return;
-      const remote = await this.fetchRemoteOnce();
       limparDirtySeSemMudanca();
-      const localData = getLocalSnapshot();
-      const localWrap = { meta: { updatedAt: localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z' }, data: localData };
-
-      if (!remote || !remote.meta) {
-        await this.pushLocal(reason);
+      const resultado = await this._fetchRemoteResult();
+      if (!resultado.ok) return; // sem leitura fiável, não empurrar por cima
+      if (!resultado.remote?.data) {
+        if (localPorEnviar() || hasAnyData(getLocalSnapshot())) await this._pushNow(reason);
         return;
       }
-
-      const merged = mergePreferNewest(localWrap, remote);
-      if (merged === localWrap || localPorEnviar()) {
-        await this.pushLocal(reason);
-      }
+      await this._reconciliarRemoto(resultado.remote, reason);
     } catch {
       // não bloqueia o usuário
     }
+  }
+
+  // Voltar ao app / rede de volta: puxar primeiro (e só enviar a mescla),
+  // em vez de só fazer flush de um dirty possivelmente velho.
+  async sincronizarAoVoltar(reason = 'voltar') {
+    if (!this._initialized || !this._uid) return;
+    if (this._syncAoVoltar) return this._syncAoVoltar;
+    this._syncAoVoltar = (async () => {
+      this._startRealtimeListener();
+      await this._pullRemoteOnLogin();
+      await this._pushLocalIfNewer(reason);
+    })().catch(() => {}).finally(() => { this._syncAoVoltar = null; });
+    return this._syncAoVoltar;
   }
 
   async sair() {
@@ -652,6 +666,7 @@ export class FirebaseSync {
     this._isAnonymous = false;
     this._unsub?.();
     this._unsub = null;
+    this._listenerUid = null;
     this.onStatus({ state: 'logged-out', explicit: true });
   }
 
@@ -663,54 +678,62 @@ export class FirebaseSync {
     }
   }
 
-  async fetchRemoteOnce() {
-    if (!this._initialized || !this._uid) return null;
+  async _fetchRemoteResult() {
+    if (!this._initialized || !this._uid) return { ok: false, remote: null };
     try {
       const snap = await Promise.race([getDoc(this._docRef()), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout-sync')), 8000))]);
-      return snap.exists() ? snap.data() : null;
+      return { ok: true, remote: snap.exists() ? snap.data() : null };
     } catch (e) {
       console.warn('Falha ao ler remoto:', e);
       this.onStatus({ state: 'read-error', error: String(e) });
-      return null;
+      return { ok: false, remote: null };
     }
   }
 
+  async fetchRemoteOnce() {
+    const resultado = await this._fetchRemoteResult();
+    return resultado.ok ? resultado.remote : null;
+  }
+
   _startRealtimeListener() {
-    if (this._unsub) return;
+    if (!this._uid || !this._db) return;
+    if (this._unsub && this._listenerUid === this._uid) return;
+    // UID mudou (sessão restaurada/login): o listener antigo lia outro
+    // documento e este aparelho nunca recebia os dados da conta atual.
+    try { this._unsub?.(); } catch {}
+    this._unsub = null;
+    const uidListener = this._uid;
+    this._listenerUid = uidListener;
     this._unsub = onSnapshot(
       this._docRef(),
       (snap) => {
+        if (this._listenerUid !== uidListener || this._uid !== uidListener) return;
         if (!snap.exists()) return;
-
         const remote = snap.data();
-        if (dirtyBloqueiaRemoto(remote?.meta?.updatedAt)) return; // salvamento local mais novo por enviar tem prioridade
-        const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '1970-01-01T00:00:00.000Z';
-        if (remote?.meta?.updatedAt && remote.meta.updatedAt <= localAt) return; // eco do próprio envio ou remoto velho
-        applySnapshotToLocalStorage(remote?.data || {});
-        try { localStorage.setItem('__syncLocalUpdatedAt', remote?.meta?.updatedAt || new Date().toISOString()); } catch {}
-        registarHashSincronizado();
-        this.onRemoteApplied(remote?.data || {});
-        this.onStatus({ state: 'remote-applied', at: remote?.meta?.updatedAt || null });
+        const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '';
+        if (!localPorEnviar() && remote?.meta?.updatedAt && localAt && remote.meta.updatedAt <= localAt) return;
+        this._reconciliarRemoto(remote, 'realtime').catch(() => {});
       },
       (err) => {
         console.warn('Listener Firestore falhou:', err);
+        if (this._listenerUid === uidListener) {
+          this._unsub = null;
+          this._listenerUid = null;
+        }
         this.onStatus({ state: 'listen-error', error: String(err) });
       }
     );
   }
 
   async pushLocal(reason = 'change') {
-    // Marca já (síncrono) que há salvamento local por enviar, mesmo sem
-    // sessão/rede: ao reabrir, o remoto velho não sobrescreve este estado.
-    // Flush/auto sem alteração pendente não envia nada (não sobrescrever
-    // dados mais novos de outro aparelho com uma cópia velha deste).
+    // Guardar sem alteração real (abrir/renderizar) não marca dirty nem envia.
+    if (limparDirtySeSemMudanca()) return;
     if (/^(flush|auto)/.test(String(reason)) && !localPorEnviar()) return;
     if (!/^(auto|init|login|session|force)/.test(String(reason))) {
       marcarLocalPorEnviar(new Date().toISOString());
     }
     if (!this._initialized || !this._uid) return;
 
-    // Coalescer rajadas de alterações; flush/manual envia já.
     const imediato = /manual|flush|force|login|init|session|config-offline|auto/.test(String(reason));
     if (!imediato) {
       clearTimeout(this._pushTimer);
@@ -721,14 +744,44 @@ export class FirebaseSync {
     await this._pushNow(reason);
   }
 
-  async _pushNow(reason = 'change') {
+  async _pushNow(reason = 'change', dadosMesclados = null) {
     if (!this._initialized || !this._uid) return;
     if (this._pushing) { this._pushQueued = reason; return; }
+    // Offline: manter o dirty local em vez de enfileirar no Firestore um
+    // snapshot inteiro que, ao reconectar, podia cair por cima de dados
+    // mais novos do outro aparelho antes da reconciliação.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (dadosMesclados) applySnapshotToLocalStorage(dadosMesclados);
+      return;
+    }
     this._pushing = true;
     try {
-      const data = getLocalSnapshot();
-      let carimbo = localStorage.getItem('__syncLocalUpdatedAt') || new Date().toISOString();
-      if (carimbo.startsWith('1970-')) carimbo = new Date().toISOString();
+      let data = dadosMesclados || getLocalSnapshot();
+      if (!dadosMesclados) {
+        const resultado = await this._fetchRemoteResult();
+        if (!resultado.ok) return; // mantém dirty; tenta ao voltar/reabrir
+        const remote = resultado.remote;
+        if (remote?.data) {
+          const localAt = localStorage.getItem('__syncLocalUpdatedAt') || '';
+          const remoteAt = remote?.meta?.updatedAt || '';
+          data = mesclarSnapshots(data, remote.data, { localAt, remotoAt: remoteAt });
+          if (snapshotIgual(data, remote.data)) {
+            if (!snapshotIgual(data, getLocalSnapshot())) {
+              applySnapshotToLocalStorage(remote.data || {});
+              this.onRemoteApplied(remote.data || {});
+            }
+            limparDirtySincronizado(remoteAt);
+            this._lastPushedHash = this._computeHash(remote.data || {});
+            return;
+          }
+          if (!snapshotIgual(data, getLocalSnapshot())) {
+            applySnapshotToLocalStorage(data);
+            this.onRemoteApplied(data);
+          }
+        }
+      }
+      let carimbo = localStorage.getItem('__syncLocalUpdatedAt') || '';
+      if (!carimbo || carimbo.startsWith('1970-')) carimbo = new Date().toISOString();
       const payload = {
         meta: { updatedAt: carimbo, updatedReason: reason, serverUpdatedAt: serverTimestamp() },
         data
@@ -738,13 +791,12 @@ export class FirebaseSync {
       await setDoc(this._docRef(), payload, { merge: true });
       this._lastPushedHash = h;
       try { localStorage.setItem('__syncLastHash', h); } catch {}
-      // Só limpa o "por enviar" se nada mudou durante o envio.
-      if ((localStorage.getItem('__syncLocalUpdatedAt') || '') === carimbo) {
+      if ((localStorage.getItem('__syncLocalUpdatedAt') || '') === carimbo &&
+          snapshotIgual(getLocalSnapshot(), data)) {
         try { localStorage.removeItem('__syncDirty'); } catch {}
       }
       this.onStatus({ state: 'pushed', at: carimbo, reason });
     } catch (e) {
-      // Mantém __syncDirty: tenta de novo ao reabrir, voltar a rede ou fechar.
       console.warn('Falha ao enviar remoto:', e);
       this.onStatus({ state: 'push-error', error: this._formatError(e) });
     } finally {
@@ -762,13 +814,10 @@ export class FirebaseSync {
       this.onStatus({ state: 'logged-out' });
       return;
     }
-
     try {
       this.onStatus({ state: 'syncing', phase: 'force-pull' });
+      this._startRealtimeListener();
       await this._pullRemoteOnLogin();
-    } catch {}
-
-    try {
       this.onStatus({ state: 'syncing', phase: 'force-push' });
       await this._pushLocalIfNewer(`force-${reason}`);
       this.onStatus({ state: 'sync-ok' });
@@ -815,13 +864,15 @@ export class FirebaseSync {
       };
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') flush();
+        else window.__firebaseSync?.sincronizarAoVoltar('visibility');
       });
       window.addEventListener('pagehide', flush);
       window.addEventListener('beforeunload', flush);
+      window.addEventListener('pageshow', () => {
+        window.__firebaseSync?.sincronizarAoVoltar('pageshow');
+      });
       window.addEventListener('online', () => {
-        try {
-          if (localStorage.getItem('__syncDirty') === '1') window.__firebaseSync?.pushLocal('flush-online');
-        } catch {}
+        window.__firebaseSync?.sincronizarAoVoltar('online');
       });
     }
 
