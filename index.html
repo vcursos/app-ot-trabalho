@@ -287,6 +287,7 @@
                         <option value="foraHora">⏱️ OT Fora de Hora</option>
                     </select>
                     <div class="filter-actions">
+                        <button type="button" class="btn-pdf" onclick="organizarOrdensPorData()" title="Organizar as ordens da data mais recente para a mais antiga" style="background:linear-gradient(135deg,#f59e0b,#d97706);">📅 Organizar por data</button>
                         <button class="btn-pdf" onclick="gerarPDF()">📄 Gerar PDF</button>
                         <button class="btn-pdf" onclick="gerarPDFResumoMensal()" style="background:linear-gradient(135deg,#2563eb,#1d4ed8);">📈 Resumo Mensal</button>
                         <button class="btn-pdf" onclick="gerarExcel(false)" style="background:linear-gradient(135deg,#1f8f4a,#27ae60);">📊 Excel Bruto</button>
@@ -670,8 +671,8 @@
     </div>
     <script src="js/config-tabelas.js"></script>
     <script src="js/servicos-custom.js"></script>
-    <script src="script1.js?v=20261221-1"></script>
-    <script type="module" src="js/syncFirebase.js?v=20261221-1"></script>
+    <script src="script1.js?v=20261221-2"></script>
+    <script type="module" src="js/syncFirebase.js?v=20261221-2"></script>
     <script>
         // Fallback: se por algum motivo o script ainda não registrou as funções globais,
         // mostramos um aviso em vez de ficar "sem acontecer nada".
@@ -1042,7 +1043,7 @@
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="js/documentoOT.js?v=20261221-1"></script>
-<script src="js/abaRelatorio.js?v=20261221-1"></script>
+<script src="js/documentoOT.js?v=20261221-2"></script>
+<script src="js/abaRelatorio.js?v=20261221-2"></script>
 </body>
 </html>

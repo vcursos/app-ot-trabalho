@@ -2465,6 +2465,80 @@ function salvarDados() {
     notificarMudancaParaSync('ordensTrabalho');
 }
 
+// Data principal da OT (campo `data`, o mesmo mostrado na tabela).
+// Aceita os formatos usados pelo app: YYYY-MM-DD, ISO com hora e DD/MM/YYYY.
+function timestampDataOT(ot) {
+    const bruto = String((ot && ot.data) || '').trim();
+    if (!bruto) return null;
+    let ano, mes, dia;
+    let m = bruto.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) {
+        ano = Number(m[1]); mes = Number(m[2]); dia = Number(m[3]);
+    } else if ((m = bruto.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/))) {
+        dia = Number(m[1]); mes = Number(m[2]); ano = Number(m[3]);
+    } else {
+        const t = Date.parse(bruto);
+        return Number.isNaN(t) ? null : t;
+    }
+    const t = Date.UTC(ano, mes - 1, dia);
+    const d = new Date(t);
+    // Rejeita datas impossíveis (ex.: 31/02) em vez de deixar rolar de mês.
+    if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) return null;
+    return t;
+}
+
+// Ordena a base da data mais antiga para a mais recente. A tabela mostra
+// a mais recente primeiro (ordemExibicaoOTs), então a tela fica
+// recente -> antiga. Empates mantêm a ordem relativa e ordens sem
+// data válida vão para o fim, sem sumir.
+function ordenarOrdensPorData(lista) {
+    return (Array.isArray(lista) ? lista : [])
+        .map((ot, indice) => ({ ot, indice, t: timestampDataOT(ot) }))
+        .sort((a, b) => {
+            if (a.t === null && b.t === null) return a.indice - b.indice;
+            if (a.t === null) return 1;
+            if (b.t === null) return -1;
+            return (a.t - b.t) || (a.indice - b.indice);
+        })
+        .map(item => item.ot);
+}
+
+// Ordem de exibição da tabela: mais recente primeiro. Se a base já está
+// organizada por data, empates mantêm a ordem relativa e sem-data vai
+// para o fim da tela; senão, mantém o comportamento atual (inverter a
+// lista), só empurrando sem-data para o fim.
+function ordemExibicaoOTs(lista) {
+    const itens = (Array.isArray(lista) ? lista : [])
+        .map((ot, indice) => ({ ot, indice, t: timestampDataOT(ot) }));
+    const validos = itens.filter(item => item.t !== null);
+    const baseOrganizada = validos.every((item, i) => i === 0 || validos[i - 1].t <= item.t);
+    if (baseOrganizada) {
+        return itens.sort((a, b) => {
+            if (a.t === null && b.t === null) return a.indice - b.indice;
+            if (a.t === null) return 1;
+            if (b.t === null) return -1;
+            return (b.t - a.t) || (a.indice - b.indice);
+        }).map(item => item.ot);
+    }
+    const invertida = [...itens].reverse();
+    return [...invertida.filter(item => item.t !== null),
+            ...invertida.filter(item => item.t === null)].map(item => item.ot);
+}
+
+function organizarOrdensPorData() {
+    const ordenadas = ordenarOrdensPorData(ordensTrabalho);
+    const mudou = ordenadas.some((ot, i) => ot !== ordensTrabalho[i]);
+    if (mudou) {
+        ordensTrabalho = ordenadas;
+        // Edição real: persiste e sincroniza pelo mecanismo existente.
+        salvarDados();
+    }
+    // Rerenderiza mantendo a busca/filtros que já estavam na tela.
+    const termo = (document.getElementById('pesquisaMAC')?.value || '').trim();
+    if (termo) pesquisarPorMAC();
+    else aplicarFiltros();
+}
+
 function atualizarTabela(filtrarMes = null) {
     const tbody = document.getElementById('corpoTabela');
     tbody.innerHTML = '';
@@ -2493,7 +2567,7 @@ function atualizarTabela(filtrarMes = null) {
         return;
     }
     
-    otsFiltradas.reverse().forEach(ot => {
+    ordemExibicaoOTs(otsFiltradas).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -2926,7 +3000,7 @@ function aplicarFiltros() {
         return;
     }
     
-    otsFiltradas.reverse().forEach(ot => {
+    ordemExibicaoOTs(otsFiltradas).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -2964,7 +3038,10 @@ function aplicarFiltros() {
             <td><small>${ot.adicional ? ot.adicional : '-'}</small></td>
             <td>${servicoCell}</td>
             <td><strong style="color: #27ae60;">€ ${ot.valorServico.toFixed(2)}</strong></td>
-            <td><button class="btn-delete" onclick="deletarOT(${ot.id})">🗑️</button></td>
+            <td>
+                <button class="btn-edit" onclick="editarOT(${ot.id})" title="Editar">✏️</button>
+                <button class="btn-delete" onclick="deletarOT(${ot.id})" title="Excluir">🗑️</button>
+            </td>
         `;
         
         tbody.appendChild(tr);
@@ -2996,7 +3073,7 @@ function pesquisarPorMAC() {
         return;
     }
     
-    resultados.reverse().forEach(ot => {
+    ordemExibicaoOTs(resultados).forEach(ot => {
         const tr = document.createElement('tr');
         const data = new Date(ot.data);
         
@@ -3037,7 +3114,10 @@ function pesquisarPorMAC() {
             <td><small>${ot.adicional ? ot.adicional : '-'}</small></td>
             <td>${servicoCell}</td>
             <td><strong style="color: #27ae60;">€ ${ot.valorServico.toFixed(2)}</strong></td>
-            <td><button class="btn-delete" onclick="deletarOT(${ot.id})">🗑️</button></td>
+            <td>
+                <button class="btn-edit" onclick="editarOT(${ot.id})" title="Editar">✏️</button>
+                <button class="btn-delete" onclick="deletarOT(${ot.id})" title="Excluir">🗑️</button>
+            </td>
         `;
         
         tbody.appendChild(tr);

@@ -172,7 +172,22 @@ function mesclarLista(chave, local, remoto, localVence) {
     if (!k) continue;
     mapa.set(k, mapa.has(k) ? mesclarRegistro(item, mapa.get(k), localVence) : clone(item));
   }
-  return [...mapa.values()];
+  // A ordem da lista é dado do usuário (ex.: "Organizar por data"):
+  // segue o lado do salvamento mais novo, com os registros que só
+  // existem no outro lado acrescentados no fim, sem apagar nenhum.
+  const primeira = localVence ? local : remoto;
+  const segunda = localVence ? remoto : local;
+  const saida = [];
+  const emitidos = new Set();
+  for (const fonte of [primeira, segunda]) {
+    for (const item of Array.isArray(fonte) ? fonte : []) {
+      const k = chaveRegistro(chave, item);
+      if (!k || emitidos.has(k) || !mapa.has(k)) continue;
+      emitidos.add(k);
+      saida.push(mapa.get(k));
+    }
+  }
+  return saida;
 }
 
 function mesclarObjeto(chave, local, remoto, localVence) {
