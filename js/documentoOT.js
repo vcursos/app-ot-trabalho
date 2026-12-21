@@ -78,9 +78,15 @@
     if (/\bretenedor\b|\bretentor\b/.test(n)) return { texto: 'Retenedor', consumiuQuantidade: false };
 
     // Cabos/acometidas: tipo + metragem. "Acometida Prodigy" é Prodigy.
+    // ZTE só é cabo com contexto de cabo/acometida/metragem (ou nome só
+    // "ZTE"); "ONT ZTE F6640" é equipamento e cai no Router abaixo.
     var tipoCabo = '';
     if (/\bprodigy\b/.test(n)) tipoCabo = 'Prodigy';
-    else if (/\bste\b/.test(n)) tipoCabo = 'STE';
+    else if (/\bzte\b/.test(n) && !/\b(ont|onu|router|livebox|arcadyan)\b/.test(n) &&
+      (metragemDoNome(n) || /\b(cabo|cable|fibra|acometidas?)\b/.test(n) ||
+       n.replace(/^\d{5,7}\s*[-—]?\s*/, '').trim() === 'zte')) {
+      tipoCabo = 'ZTE';
+    }
     else if (/\binterior\b/.test(n) &&
       (metragemDoNome(n) || /\b(cabo|cable|fibra|acometida)\b/.test(n) || n.replace(/^\d{5,7}\s*[-—]?\s*/, '').trim() === 'interior')) {
       tipoCabo = 'Interior';
