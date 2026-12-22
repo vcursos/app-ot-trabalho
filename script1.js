@@ -2648,7 +2648,7 @@ function removerOTDoHistorico(id) {
         let alterou = false;
         Object.keys(historicoOTPorMes).forEach(mesAno => {
             const lista = Array.isArray(historicoOTPorMes[mesAno]) ? historicoOTPorMes[mesAno] : [];
-            const nova = lista.filter(ot => ot && ot.id !== id);
+            const nova = lista.filter(ot => ot && String(ot.id) !== String(id));
             if (nova.length !== lista.length) {
                 historicoOTPorMes[mesAno] = nova;
                 alterou = true;
@@ -2692,17 +2692,134 @@ function limparPremioFestivoDoDiaSeNaoExistirMaisOTFestiva(dataISO) {
     limparPremiosDoDiaSeNaoExistirMaisOT(dataISO);
 }
 
+
+// ── Tombstones de ordens apagadas (ordensApagadas, sincronizado) ──────
+// Apagar sem tombstone fazia a ordem voltar: a mesclagem de sync une os
+// registros dos dois aparelhos e a cópia antiga ressuscitava. O tombstone
+// guarda a identidade da ordem (id; sem id, impressão dos campos) e o
+// momento da exclusão. Ordem recriada/reimportada depois tem id novo e
+// sobrevive; cópias anteriores à exclusão continuam fora.
+function normOTApagada(valor) {
+    return String(valor || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+function dataISOApagada(valor) {
+    const bruto = String(valor || '').trim();
+    let m = bruto.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+    m = bruto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    return '';
+}
+function impressaoOTApagada(ot) {
+    const equip = (Array.isArray(ot && ot.equipamentos) ? ot.equipamentos : []).map(function (e) {
+        const bruto = e && typeof e === 'object' ? (e.serial || e.mac || e.nome || '') : e;
+        return String(bruto || '').replace(/^(Router|Deco|Mesh|Chip)\s*[—-]\s*/i, '')
+            .replace(/\s*\(\d+\)\s*$/, '').trim().toUpperCase();
+    }).filter(Boolean).sort();
+    const mat = (Array.isArray(ot && ot.materiaisUsados) ? ot.materiaisUsados : []).map(function (m) {
+        const nome = String(m && typeof m === 'object' ? (m.nome || m.descricao || m.codigo || '') : m || '');
+        const codigo = nome.match(/^\d{5,7}\b/);
+        return codigo ? codigo[0] : nome.trim().toLowerCase();
+    }).filter(Boolean).sort();
+    // Mesma forma estável de js/syncMerge.js (chaves ordenadas).
+    return JSON.stringify({
+        data: dataISOApagada(ot && (ot.data || ot.dataOrdem)),
+        equipamentos: equip,
+        materiais: mat,
+        numeroOT: normOTApagada(ot && (ot.numeroOT || ot.ot)),
+        tipo: String((ot && (ot.tipoServico || ot.tipoTrabalho || ot.tipo)) || ''),
+        valor: parseFloat(ot && ot.valorServico) || 0
+    });
+}
+function lerOrdensApagadas() {
+    try {
+        const lista = JSON.parse(localStorage.getItem('ordensApagadas') || '[]');
+        return Array.isArray(lista) ? lista : [];
+    } catch { return []; }
+}
+function registarTombstoneOT(ot) {
+    const id = ot && ot.id != null && ot.id !== '' ? String(ot.id) : null;
+    const tombstone = {
+        chave: id ? 'id:' + id : 'sem-id:' + impressaoOTApagada(ot || {}),
+        id: id,
+        numeroOT: normOTApagada(ot && (ot.numeroOT || ot.ot)),
+        data: dataISOApagada(ot && (ot.data || ot.dataOrdem)),
+        impressao: impressaoOTApagada(ot || {}),
+        apagadoEm: new Date().toISOString()
+    };
+    const lista = lerOrdensApagadas().filter(t => t && t.chave !== tombstone.chave);
+    lista.push(tombstone);
+    localStorage.setItem('ordensApagadas', JSON.stringify(lista));
+    return tombstone;
+}
+function criadoEmMsApagada(registro) {
+    for (const campo of ['guardadoEm', 'criadoEm', 'createdAt']) {
+        const t = Date.parse((registro && registro[campo]) || '');
+        if (!Number.isNaN(t)) return t;
+    }
+    const id = Number(registro && registro.id);
+    if (Number.isFinite(id) && id > 946684800000 && id < 4102444800000) return id;
+    return null;
+}
+function ordemEstaApagada(registro, tombstones) {
+    if (!registro || typeof registro !== 'object') return false;
+    const lista = Array.isArray(tombstones) ? tombstones : lerOrdensApagadas();
+    return lista.some(function (t) {
+        if (!t) return false;
+        if (t.id != null && registro.id != null && String(registro.id) === String(t.id)) return true;
+        const apagadoMs = Date.parse(t.apagadoEm || '');
+        const criadoMs = criadoEmMsApagada(registro);
+        if (!(Number.isNaN(apagadoMs) || criadoMs === null || criadoMs <= apagadoMs)) return false;
+        const numero = normOTApagada(registro.numeroOT || registro.ot);
+        if (t.numeroOT && numero && numero === t.numeroOT) {
+            const dataReg = dataISOApagada(registro.data || registro.dataOrdem);
+            if (!t.data || !dataReg || dataReg === t.data) return true;
+        }
+        return t.id == null && registro.id == null && !!t.impressao &&
+            impressaoOTApagada(registro) === t.impressao;
+    });
+}
+
 function deletarOT(id) {
     if (confirm('Deseja realmente excluir esta ordem de trabalho?')) {
-        // Capturar dados antes de remover, para limpar histórico e festivo do dia corretamente
-        const otRemovida = ordensTrabalho.find(ot => ot && ot.id === id);
-        const dataISO = otRemovida ? getDataISO(otRemovida.data) : null;
+        // Capturar dados antes de remover, para limpar histórico e festivo do dia corretamente.
+        // Comparar ids como texto: id guardado como string também apaga.
+        const otRemovida = ordensTrabalho.find(ot => ot && String(ot.id) === String(id));
+        if (!otRemovida) return;
+        const dataISO = getDataISO(otRemovida.data);
+
+        // Tombstone primeiro: é ele que impede a ordem de voltar do outro
+        // aparelho, da nuvem, do histórico ou de um backup antigo.
+        const tombstone = registarTombstoneOT(otRemovida);
 
         // Devolver ao estoque os materiais usados nesta OT
-        devolverEstoqueMateriais(otRemovida?.materiaisUsados || []);
+        devolverEstoqueMateriais(otRemovida.materiaisUsados || []);
 
-        ordensTrabalho = ordensTrabalho.filter(ot => ot.id !== id);
-        removerOTDoHistorico(id);
+        ordensTrabalho = ordensTrabalho.filter(ot => ot && !ordemEstaApagada(ot, [tombstone]));
+        removerOTDoHistorico(otRemovida.id);
+        // Histórico também sai por tombstone (cópias com outro id/sem id).
+        let historicoMudou = false;
+        Object.keys(historicoOTPorMes || {}).forEach(mesAno => {
+            const lista = Array.isArray(historicoOTPorMes[mesAno]) ? historicoOTPorMes[mesAno] : [];
+            const nova = lista.filter(ot => ot && !ordemEstaApagada(ot, [tombstone]));
+            if (nova.length !== lista.length) { historicoOTPorMes[mesAno] = nova; historicoMudou = true; }
+        });
+        if (historicoMudou) salvarHistoricoOT();
+        // Print do Relatório da mesma OT também sai, senão ela continua no
+        // PDF/Excel guardado. Reimportar o print depois revive (carimbo novo).
+        try {
+            const numero = normOTApagada(otRemovida.numeroOT || otRemovida.ot);
+            if (numero) {
+                const prints = JSON.parse(localStorage.getItem('controlePrints') || '[]');
+                const restantes = (Array.isArray(prints) ? prints : [])
+                    .filter(r => r && !ordemEstaApagada(r, [tombstone]));
+                localStorage.setItem('controlePrints', JSON.stringify(restantes));
+                localStorage.setItem('controlePrintsBackup', JSON.stringify(restantes));
+                const apagados = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]');
+                if (!apagados.some(o => normOTApagada(o) === numero)) apagados.push(numero);
+                localStorage.setItem('controlePrintsApagados', JSON.stringify(apagados));
+            }
+        } catch (e) { console.warn('Falha ao limpar print da OT apagada:', e); }
         // Se essa OT era a última festiva do dia, limpar o map diário para não “travar” o checkbox
         limparPremioFestivoDoDiaSeNaoExistirMaisOTFestiva(dataISO);
 
@@ -4917,6 +5034,7 @@ function exportarBackup() {
             historicoOTPorMes: historicoOTPorMes,
             premiosFestivosPorDia: premiosFestivosPorDia,
             materiaisEstoque: materiaisEstoque,
+            ordensApagadas: lerOrdensApagadas(),
         };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -4974,17 +5092,39 @@ function importarBackup() {
 
                 const substituir = confirm('Deseja SUBSTITUIR todos os dados atuais pelos do backup?\nClique em OK para substituir.\nClique em Cancelar para mesclar (sem duplicar por id).');
 
+                // Tombstones: mesclar um backup antigo não pode ressuscitar
+                // ordem apagada; substituir é restauração explícita e fica
+                // com os tombstones do próprio backup.
+                const tombstonesBackup = Array.isArray(payload.ordensApagadas) ? payload.ordensApagadas : [];
+                let tombstonesImport;
                 if (substituir) {
-                    ordensTrabalho = novasOTs;
+                    tombstonesImport = tombstonesBackup;
+                } else {
+                    const mapaTomb = new Map();
+                    [...lerOrdensApagadas(), ...tombstonesBackup].forEach(t => {
+                        if (t && t.chave) mapaTomb.set(t.chave, t);
+                    });
+                    tombstonesImport = Array.from(mapaTomb.values());
+                }
+                const otsImportaveis = novasOTs.filter(o => o && !ordemEstaApagada(o, tombstonesImport));
+                const historicoImportavel = novoHistorico ? Object.fromEntries(
+                    Object.entries(novoHistorico).map(([mes, lista]) => [
+                        mes,
+                        (Array.isArray(lista) ? lista : []).filter(o => o && !ordemEstaApagada(o, tombstonesImport))
+                    ])
+                ) : null;
+
+                if (substituir) {
+                    ordensTrabalho = otsImportaveis;
                     registrosLogistica = novaLogistica;
-                    if (novoHistorico) historicoOTPorMes = novoHistorico;
+                    if (historicoImportavel) historicoOTPorMes = historicoImportavel;
                     if (novosPremios) premiosFestivosPorDia = novosPremios;
                     if (novosMateriais) materiaisEstoque = novosMateriais;
                 } else {
                     // Mesclar por id evitando duplicatas
                     const mapOT = new Map();
                     ordensTrabalho.forEach(o => mapOT.set(o.id, o));
-                    novasOTs.forEach(o => {
+                    otsImportaveis.forEach(o => {
                         if (!mapOT.has(o.id)) mapOT.set(o.id, o);
                     });
                     ordensTrabalho = Array.from(mapOT.values());
@@ -4997,11 +5137,11 @@ function importarBackup() {
                     registrosLogistica = Array.from(mapLog.values());
 
                     // Histórico/premios: por segurança, mescla por mês/chave.
-                    if (novoHistorico) {
+                    if (historicoImportavel) {
                         historicoOTPorMes = historicoOTPorMes || {};
-                        Object.keys(novoHistorico).forEach(mes => {
+                        Object.keys(historicoImportavel).forEach(mes => {
                             const cur = Array.isArray(historicoOTPorMes[mes]) ? historicoOTPorMes[mes] : [];
-                            const add = Array.isArray(novoHistorico[mes]) ? novoHistorico[mes] : [];
+                            const add = Array.isArray(historicoImportavel[mes]) ? historicoImportavel[mes] : [];
                             const map = new Map();
                             cur.forEach(o => o && map.set(o.id, o));
                             add.forEach(o => o && !map.has(o.id) && map.set(o.id, o));
@@ -5024,7 +5164,17 @@ function importarBackup() {
                     }
                 }
 
+                // No merge, o histórico atual também respeita os tombstones.
+                if (!substituir && historicoOTPorMes) {
+                    Object.keys(historicoOTPorMes).forEach(mes => {
+                        historicoOTPorMes[mes] = (Array.isArray(historicoOTPorMes[mes]) ? historicoOTPorMes[mes] : [])
+                            .filter(o => o && !ordemEstaApagada(o, tombstonesImport));
+                    });
+                    ordensTrabalho = ordensTrabalho.filter(o => o && !ordemEstaApagada(o, tombstonesImport));
+                }
+
                 // Persistir
+                localStorage.setItem('ordensApagadas', JSON.stringify(tombstonesImport));
                 localStorage.setItem('ordensTrabalho', JSON.stringify(ordensTrabalho));
                 localStorage.setItem('registrosLogistica', JSON.stringify(registrosLogistica));
                 localStorage.setItem('historicoOTPorMes', JSON.stringify(historicoOTPorMes || {}));
