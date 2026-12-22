@@ -644,8 +644,30 @@
     JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]').forEach(function (ot) {
       apagados[normOT(ot)] = true;
     });
+    // Tombstone da ordem apagada em Ordens de Trabalho: o print antigo
+    // também fica fora do relatório/PDF. Print reimportado depois da
+    // exclusão tem guardadoEm novo e revive.
+    var tombstones = [];
+    try { tombstones = JSON.parse(localStorage.getItem('ordensApagadas') || '[]'); } catch (e) {}
+    function printApagado(r) {
+      var numero = normOT(r.ot || r.numeroOT);
+      var guardadoMs = Date.parse(r.guardadoEm || '');
+      return tombstones.some(function (t) {
+        if (!t || !t.numeroOT || t.numeroOT !== numero) return false;
+        var apagadoMs = Date.parse(t.apagadoEm || '');
+        return Number.isNaN(guardadoMs) || Number.isNaN(apagadoMs) || guardadoMs <= apagadoMs;
+      });
+    }
     guardados = guardados.filter(function (r) {
-      return !registoVazio(r) && !apagados[normOT(r.ot || r.numeroOT)];
+      if (registoVazio(r) || printApagado(r)) return false;
+      if (!apagados[normOT(r.ot || r.numeroOT)]) return true;
+      // Reimportação posterior à exclusão revive mesmo com o registo
+      // antigo em controlePrintsApagados ainda por sincronizar.
+      var guardadoMs = Date.parse(r.guardadoEm || '');
+      return !Number.isNaN(guardadoMs) && tombstones.some(function (t) {
+        return t && t.numeroOT === normOT(r.ot || r.numeroOT) &&
+          guardadoMs > (Date.parse(t.apagadoEm || '') || 0);
+      });
     });
     guardados.forEach(function (r) {
       r.dataOrdem = String(r.dataOrdem || '').replace(/^(\d{2})T[\d:]+\//, '$1/');
@@ -892,6 +914,14 @@
       debitados += debitarAlmoxarifado(l[5], l[4]);
       importadas++;
     });
+    // Reimportar é ação explícita: a OT volta a poder aparecer no
+    // relatório (o tombstone fica, mas o carimbo novo sobrevive a ele).
+    try {
+      var importadasNorm = linhas.map(function (l) { return normOT(l[2]); }).filter(Boolean);
+      var apagadosRestantes = JSON.parse(localStorage.getItem('controlePrintsApagados') || '[]')
+        .filter(function (o) { return importadasNorm.indexOf(normOT(o)) < 0; });
+      localStorage.setItem('controlePrintsApagados', JSON.stringify(apagadosRestantes));
+    } catch (e) {}
     localStorage.setItem('controlePrints', JSON.stringify(guardados)); localStorage.setItem('controlePrintsBackup', JSON.stringify(guardados));
     localStorage.setItem('ordensTrabalho', JSON.stringify(ordens));
     localStorage.setItem('__syncLocalUpdatedAt', new Date().toISOString());

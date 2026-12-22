@@ -35,7 +35,7 @@ import {
   getDownloadURL,
   deleteObject
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js';
-import { mesclarSnapshots, snapshotIgual } from './syncMerge.js?v=20261221-3';
+import { mesclarSnapshots, snapshotIgual } from './syncMerge.js?v=20261222-1';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDrXDix0uoEX6Cw9REZrNY3gMQgBlCLfYQ',
@@ -54,6 +54,7 @@ const STORAGE_KEYS = [
   'historicoOTPorMes',
   'controlePrints',
   'controlePrintsApagados',
+  'ordensApagadas',
   'materiaisEstoque',
   'registroDiaAtual',
   'configuracaoVeiculo',
