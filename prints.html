@@ -167,7 +167,7 @@ function categoriaEquipamento(nome) {
 function extrairOT(texto) {
   let tipo = '';
   for (const [re, t] of TITULOS) if (re.test(texto)) { tipo = t; break; }
-  const ot = (texto.match(/\b(?:WD_\d+|MFTTH\d+|FTTH\d+|\d{6,}\.-\d+)\b/) || [''])[0];
+  const ot = (texto.match(/\b(?:ATC_?\d+|MYSIM_?\d+|WD_\d+|MFTTH\d+|FTTH\d+|\d{6,}\.-\d+)\b/i) || [''])[0].toUpperCase();
   // Data na ordem: prioriza a data da cita, onde quer que apareça
   let dataOrdem = '';
   const cita = texto.match(/cita[^0-9]{0,40}(\d{2})[\/-](\d{2})[\/-](\d{4})/i);

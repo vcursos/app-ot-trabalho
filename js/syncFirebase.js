@@ -35,7 +35,7 @@ import {
   getDownloadURL,
   deleteObject
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js';
-import { mesclarSnapshots, snapshotIgual } from './syncMerge.js?v=20261222-1';
+import { mesclarSnapshots, snapshotIgual } from './syncMerge.js?v=20261224-1';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyDrXDix0uoEX6Cw9REZrNY3gMQgBlCLfYQ',
