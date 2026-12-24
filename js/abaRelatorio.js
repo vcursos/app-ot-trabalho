@@ -296,12 +296,14 @@
     // (WD lido WO/W0, 0 lido O, 1 lido l/I). Aceitar essas trocas e
     // separadores variados, normalizando para o formato certo.
     var ot = '';
-    var otM = texto.match(/\b(W[DO0]|MYS[I1]M|MFTT\s?H|FTT\s?H)[\s_\-.:]*([0-9OQIl]{5,})\b/i);
+    var otM = texto.match(/\b(W[DO0]|MYS[I1]M|MFTT\s?H|FTT\s?H|A\s?T\s?C)([\s_\-.:]*)([0-9OQIl]{5,})\b/i);
     if (otM) {
       var prefixo = otM[1].replace(/\s+/g, '').toUpperCase()
         .replace(/^W[O0]$/, 'WD').replace('MYS1M', 'MYSIM');
-      var digitos = otM[2].replace(/[OQ]/gi, '0').replace(/[Il]/g, '1');
-      ot = (prefixo === 'WD' || prefixo === 'MYSIM')
+      var digitos = otM[3].replace(/[OQ]/gi, '0').replace(/[Il]/g, '1');
+      // Manter o número completo com prefixo, como no Coliseo
+      // (ATC, MYSIM, MFTTH, WD): nunca guardar só os dígitos.
+      ot = (prefixo === 'WD' || prefixo === 'MYSIM' || otM[2])
         ? prefixo + '_' + digitos : prefixo + digitos;
     } else {
       var numM = texto.match(/\b(\d{6,})\s*\.\s*-\s*(\d+)\b/) ||
