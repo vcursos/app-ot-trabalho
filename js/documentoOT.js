@@ -267,7 +267,7 @@
     var mult = multiplicadores || {};
     var dias = {};
     (ots || []).forEach(function (ot) {
-      if (!ot) return;
+      if (!ot || ot.pagamentoIncerto === true) return; // incerta fora do plus/total
       var iso = dataISO(ot.dataISO || ot.data || ot.dataOrdem || ot.dataPrint);
       if (!iso) return;
       var diaSemana = new Date(iso + 'T12:00:00').getDay();

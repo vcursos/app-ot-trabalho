@@ -1037,7 +1037,7 @@
       doc.setFontSize(11);
       doc.setTextColor(183, 28, 28);
       doc.text('⚠️ Ordens com pagamento incerto: ' + incertas.length + ' OT(s) - ' +
-        moedaInc + ' ' + totalInc.toFixed(2).replace('.', ',') + ' (já incluído nos totais)', 14, yInc);
+        moedaInc + ' ' + totalInc.toFixed(2).replace('.', ',') + ' (fora dos totais)', 14, yInc);
       doc.setTextColor(33, 33, 33);
     }
     doc.save('controle-ots-fechadas.pdf');
@@ -1049,6 +1049,15 @@
     if (!window.XLSX) return estado('relEstadoGuardar', 'Gerador de Excel ainda a carregar, tenta de novo.', true);
     var dados = [['Data do print', 'Data na ordem', 'Nº OT', 'Tipo', 'Equipamentos (serial)', 'Materiais instalados']]
       .concat(linhas.map(function (r) { return [r.dataPrint, r.dataOrdem, r.ot + (r.pagamentoIncerto ? ' ⚠️ INCERTA' : ''), r.tipo, r.equipamentos, r.materiais]; }));
+    var incertasXls = linhas.filter(function (r) { return r.pagamentoIncerto; });
+    if (incertasXls.length) {
+      var totalIncXls = incertasXls.reduce(function (soma, r) {
+        return soma + (r.ordem ? (parseFloat(r.ordem.valorServico) || 0) : 0);
+      }, 0);
+      dados.push([]);
+      dados.push(['⚠️ Ordens com pagamento incerto (fora dos totais)', incertasXls.length + ' OT(s)',
+        (localStorage.getItem('appMoeda') || '€') + ' ' + totalIncXls.toFixed(2).replace('.', ',')]);
+    }
     var ws = window.XLSX.utils.aoa_to_sheet(dados);
     ws['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 20 }, { wch: 14 }, { wch: 34 }, { wch: 40 }];
     var wb = window.XLSX.utils.book_new();
