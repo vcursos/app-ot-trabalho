@@ -32,8 +32,12 @@ function atualizarPainelInicial() {
 
     const otsDia = ordensTrabalho.filter(ot => getDataISO(ot.data) === hojeISO);
     const otsMes = ordensTrabalho.filter(ot => getDataISO(ot.data).slice(0, 7) === mesISO);
-    const valorDia = otsDia.reduce((s, ot) => s + valor(ot), 0);
-    const valorMes = otsMes.reduce((s, ot) => s + valor(ot), 0);
+    // Pagamento incerto fica fora dos valores da tela inicial (pode nao ser pago)
+    const incerta = ot => ot.pagamentoIncerto === true;
+    const valorDia = otsDia.filter(ot => !incerta(ot)).reduce((s, ot) => s + valor(ot), 0);
+    const valorMes = otsMes.filter(ot => !incerta(ot)).reduce((s, ot) => s + valor(ot), 0);
+    const incertasMes = otsMes.filter(incerta);
+    const valorIncertoMes = incertasMes.reduce((s, ot) => s + valor(ot), 0);
     const diasTrabalhados = new Set(otsMes.map(ot => getDataISO(ot.data))).size;
     const liquido = typeof aplicarDesconto === 'function' ? aplicarDesconto : (v => v);
     const descPct = typeof obterDescontoPercentual === 'function' ? obterDescontoPercentual() : 0;
@@ -75,6 +79,7 @@ function atualizarPainelInicial() {
             ${cartao('Valor hoje', eur(liquido(valorDia)), `Bruto: ${eur(valorDia)}${descPct > 0 ? ` (−${descPct}% chefe)` : ''}`, 'linear-gradient(135deg,#16a085,#0e7a63)')}
             ${cartao('Valor no mês', eur(liquido(valorMes)), `Bruto: ${eur(valorMes)} • ${diasTrabalhados} dia(s) de trabalho`, 'linear-gradient(135deg,#e67e22,#ca6f1e)')}
         </div>
+        ${incertasMes.length ? `<div style="color:#b71c1c; font-size:13px; font-weight:bold; margin:-4px 0 12px;">⚠️ Incertas (fora do total): ${incertasMes.length} ordem(ns) no mês · ${eur(valorIncertoMes)}</div>` : ''}
         <details open>
             <summary style="cursor:pointer; font-weight:bold; margin-bottom:6px;">📦 Meu material (${itens.length} tipo(s), ${itens.reduce((s, m) => s + qtd(m), 0)} un. no total)</summary>
             ${linhasMateriais}
@@ -657,7 +662,7 @@ function gerarRelatorioDia() {
     let totalValorDia = 0;
 
     const linhasOT = otsDoDia.map(ot => {
-        totalValorDia += parseFloat(ot.valorServico) || 0;
+        if (ot.pagamentoIncerto !== true) totalValorDia += parseFloat(ot.valorServico) || 0;
 
         const materiais = ot.materiaisUsados || [];
         const materiaisTexto = materiais.length > 0
@@ -677,7 +682,7 @@ function gerarRelatorioDia() {
 
         return `
         <tr>
-            <td>${ot.numeroOT || '-'}</td>
+            <td>${ot.numeroOT || '-'}${ot.pagamentoIncerto === true ? ' <span style="background:#d32f2f;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;">⚠️ INCERTA</span>' : ''}</td>
             <td>${formatarTipoTrabalho(ot.tipoTrabalho) || '-'}</td>
             <td>${equipamentosTexto}</td>
             <td>${materiaisTexto}</td>
@@ -708,6 +713,7 @@ function gerarRelatorioDia() {
             </table>
         </div>
         <p style="margin-top:12px; font-weight:bold; color:#27ae60;">Total do Dia: € ${totalValorDia.toFixed(2)} (${otsDoDia.length} OT${otsDoDia.length > 1 ? 's' : ''})</p>
+        ${(() => { const inc = otsDoDia.filter(ot => ot.pagamentoIncerto === true); return inc.length ? `<p style="margin-top:4px; font-weight:bold; color:#b71c1c;">⚠️ Incertas (fora do total): ${inc.length} ordem(ns) · € ${inc.reduce((s, ot) => s + (parseFloat(ot.valorServico) || 0), 0).toFixed(2)}</p>` : ''; })()}
     `;
 
     if (btnPdf) btnPdf.style.display = 'inline-block';
@@ -738,7 +744,7 @@ function baixarRelatorioDiaPDF() {
     let totalValorDia = 0;
 
     const tableData = otsDoDia.map(ot => {
-        totalValorDia += parseFloat(ot.valorServico) || 0;
+        if (ot.pagamentoIncerto !== true) totalValorDia += parseFloat(ot.valorServico) || 0;
         const materiais = ot.materiaisUsados || [];
         materiais.forEach(m => {
             const chave = m.nome + '|' + m.unidade;
@@ -753,7 +759,7 @@ function baixarRelatorioDiaPDF() {
             ? normalizarTextoPDF(ot.equipamentos.map(eq => typeof eq === 'string' ? eq : (eq.mac || '')).filter(Boolean).join(', '))
             : '-';
         return [
-            ot.numeroOT || '-',
+            (ot.numeroOT || '-') + (ot.pagamentoIncerto === true ? ' ⚠️ INCERTA' : ''),
             normalizarTextoPDF(formatarTipoTrabalho(ot.tipoTrabalho)) || '-',
             equipamentosTexto,
             materiaisTexto,
@@ -816,6 +822,13 @@ function baixarRelatorioDiaPDF() {
     doc.setFontSize(13);
     doc.setFont(undefined, 'bold');
     doc.text(`TOTAL DO DIA: € ${totalValorDia.toFixed(2)} (${otsDoDia.length} OT${otsDoDia.length > 1 ? 's' : ''})`, 14, finalY + 6);
+    const incertasDia = otsDoDia.filter(ot => ot.pagamentoIncerto === true);
+    if (incertasDia.length > 0) {
+        doc.setFontSize(11);
+        doc.setTextColor(183, 28, 28);
+        doc.text(`⚠️ Incertas (fora do total): ${incertasDia.length} ordem(ns) · € ${incertasDia.reduce((s, ot) => s + (parseFloat(ot.valorServico) || 0), 0).toFixed(2)}`, 14, finalY + 13);
+        doc.setTextColor(33, 33, 33);
+    }
 
     doc.save(`relatorio-dia-${dataISO}.pdf`);
 }
@@ -1231,6 +1244,9 @@ function atualizarUIFestivoPorDia() {
     const badgeFestivo = document.getElementById('badgeFestivo');
     const badgeBonus = document.getElementById('badgeBonus');
     const badgeForaHora = document.getElementById('badgeForaHora');
+    const checkboxIncerta = document.getElementById('otPagamentoIncerto');
+    const badgeIncerta = document.getElementById('badgeIncerta');
+    if (badgeIncerta) badgeIncerta.style.display = (checkboxIncerta && checkboxIncerta.checked) ? 'inline' : 'none';
 
     const mult = typeof obterMultiplicadores === 'function' ? obterMultiplicadores() : { premioSabado: 0, premioDomingo: 0, premioFestivo: 0, bonusOTForaHora: 0, bonusOTForaHoraTipo: 'valor' };
     
@@ -1904,6 +1920,7 @@ document.getElementById('formOT').addEventListener('submit', function(e) {
     const checkboxFestivo = document.getElementById('otFestivo');
     const checkboxPremioFestivo = document.getElementById('otPremioFestivo');
     const checkboxForaHora = document.getElementById('otForaHora');
+    const checkboxPagamentoIncerto = document.getElementById('otPagamentoIncerto');
     
     const dataFormEl = document.getElementById('dataOT');
     const dataOTISO = (dataFormEl && dataFormEl.value) ? dataFormEl.value : getDataISO();
@@ -1921,6 +1938,7 @@ document.getElementById('formOT').addEventListener('submit', function(e) {
     const marcadoFestivo = !!(checkboxFestivo && checkboxFestivo.checked);
     const marcadoPremioFestivo = !!(checkboxPremioFestivo && checkboxPremioFestivo.checked);
     const marcadoForaHora = !!(checkboxForaHora && checkboxForaHora.checked);
+    const marcadoPagamentoIncerto = !!(checkboxPagamentoIncerto && checkboxPagamentoIncerto.checked);
     const campoHoraForaHora = document.getElementById('horaForaHora');
     const horaForaHora = marcadoForaHora
         ? (String(campoHoraForaHora?.value || '').trim() || obterHoraAtualHHMM())
@@ -2021,6 +2039,7 @@ document.getElementById('formOT').addEventListener('submit', function(e) {
                 otFestivo: marcadoFestivo,
                 otPremioFestivo: marcadoPremioFestivo,
                 otForaHora: marcadoForaHora,
+                pagamentoIncerto: marcadoPagamentoIncerto,
                 horaForaHora: horaForaHora,
                 premioSabadoAplicado: marcadoSabado ? premioSabadoAplicado : 0,
                 premioDomingoAplicado: marcadoDomingo ? premioDomingoAplicado : 0,
@@ -2098,6 +2117,7 @@ document.getElementById('formOT').addEventListener('submit', function(e) {
         otFestivo: (marcadoFestivo && permitirAplicarHoje),
         otPremioFestivo: (marcadoPremioFestivo && permitirAplicarHoje),
         otForaHora: marcadoForaHora,
+        pagamentoIncerto: marcadoPagamentoIncerto,
     horaForaHora: horaForaHora,
         // Valores dos prémios aplicados
         premioSabadoAplicado: premioSabadoAplicado,
@@ -2156,12 +2176,14 @@ function limparFormulario() {
     const checkboxFestivo = document.getElementById('otFestivo');
     const checkboxPremioFestivo = document.getElementById('otPremioFestivo');
     const checkboxForaHora = document.getElementById('otForaHora');
+    const checkboxPagamentoIncerto = document.getElementById('otPagamentoIncerto');
     const inputHoraForaHora = document.getElementById('horaForaHora');
     if (checkboxSabado) checkboxSabado.checked = false;
     if (checkboxDomingo) checkboxDomingo.checked = false;
     if (checkboxFestivo) checkboxFestivo.checked = false;
     if (checkboxPremioFestivo) checkboxPremioFestivo.checked = false;
     if (checkboxForaHora) checkboxForaHora.checked = false;
+    if (checkboxPagamentoIncerto) checkboxPagamentoIncerto.checked = false;
     if (inputHoraForaHora) inputHoraForaHora.value = '';
     
     // Esconder badges
@@ -2170,6 +2192,8 @@ function limparFormulario() {
     const badgeFestivo = document.getElementById('badgeFestivo');
     const badgeBonus = document.getElementById('badgeBonus');
     const badgeForaHora = document.getElementById('badgeForaHora');
+    const badgeIncerta = document.getElementById('badgeIncerta');
+    if (badgeIncerta) badgeIncerta.style.display = 'none';
     if (badgeSabado) badgeSabado.style.display = 'none';
     if (badgeDomingo) badgeDomingo.style.display = 'none';
     if (badgeFestivo) badgeFestivo.style.display = 'none';
@@ -2596,6 +2620,9 @@ function atualizarTabela(filtrarMes = null) {
         if (isForaHora) {
             badgeDia += '<span style="background:#2196f3;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;margin-left:5px;">⏱️ FORA HORA</span>';
         }
+        if (ot.pagamentoIncerto === true) {
+            badgeDia += '<span style="background:#d32f2f;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;margin-left:5px;">⚠️ INCERTA</span>';
+        }
 
         // Mostrar tipo de trabalho com serviço e categoria como subtexto
         const tipoLabel = formatarTipoTrabalho(ot.tipoTrabalho);
@@ -2924,6 +2951,8 @@ function editarOT(id) {
     if (checkFestivo) checkFestivo.checked = !!ot.otFestivo;
     if (checkPremioFestivo) checkPremioFestivo.checked = !!(ot.otPremioFestivo || (parseFloat(ot.premioFestivoAplicado) || 0) > 0);
     if (checkForaHora) checkForaHora.checked = !!ot.otForaHora;
+    const checkPagamentoIncerto = document.getElementById('otPagamentoIncerto');
+    if (checkPagamentoIncerto) checkPagamentoIncerto.checked = ot.pagamentoIncerto === true;
     const campoHoraForaHora = document.getElementById('horaForaHora');
     if (campoHoraForaHora) {
         const horaSalva = String(ot.horaForaHora || '').trim();
@@ -3387,7 +3416,8 @@ function gerarPDFResumoMensal() {
 
     const porCategoria = {};
     const porDia = {};
-    ots.forEach(ot => {
+    const otsIncertasResumo = ots.filter(ot => ot.pagamentoIncerto === true);
+    ots.filter(ot => ot.pagamentoIncerto !== true).forEach(ot => {
         const cat = normalizarTextoPDF(ot.categoria) || 'Sem categoria';
         porCategoria[cat] = porCategoria[cat] || { qtd: 0, total: 0 };
         porCategoria[cat].qtd++;
@@ -3397,7 +3427,7 @@ function gerarPDFResumoMensal() {
         porDia[dia] = (porDia[dia] || 0) + valorOT(ot);
     });
 
-    const total = ots.reduce((s, ot) => s + valorOT(ot), 0);
+    const total = ots.filter(ot => ot.pagamentoIncerto !== true).reduce((s, ot) => s + valorOT(ot), 0);
     const diasTrabalhados = Object.keys(porDia).length;
 
     doc.setFillColor(31, 41, 55);
@@ -3413,7 +3443,14 @@ function gerarPDFResumoMensal() {
 
     doc.setTextColor(33, 33, 33);
     doc.setFontSize(11);
-    doc.text(`OTs: ${ots.length}   |   Dias trabalhados: ${diasTrabalhados}   |   Total: ${formatarEuroPDF(total)}   |   Média/dia: ${formatarEuroPDF(total / diasTrabalhados)}`, 14, 40);
+    doc.text(`OTs: ${ots.length}   |   Dias trabalhados: ${diasTrabalhados}   |   Total: ${formatarEuroPDF(total)}   |   Média/dia: ${formatarEuroPDF(diasTrabalhados ? total / diasTrabalhados : 0)}`, 14, 40);
+    if (otsIncertasResumo.length > 0) {
+        doc.setTextColor(183, 28, 28);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`⚠️ Incertas (fora do total): ${otsIncertasResumo.length} ordem(ns) · ${formatarEuroPDF(otsIncertasResumo.reduce((s, ot) => s + valorOT(ot), 0))}`, 14, 46);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(33, 33, 33);
+    }
 
     const linhas = Object.entries(porCategoria)
         .sort((a, b) => b[1].total - a[1].total)
@@ -3422,7 +3459,7 @@ function gerarPDFResumoMensal() {
     let yGrafico = 54;
     if (typeof doc.autoTable === 'function' || garantirAutoTablePronto(doc)) {
         doc.autoTable({
-            startY: 46,
+            startY: otsIncertasResumo.length > 0 ? 52 : 46,
             head: [['Categoria', 'OTs', 'Total']],
             body: linhas,
             theme: 'striped',
@@ -3632,7 +3669,8 @@ function gerarPDF(comDesconto = false) {
 
         const linhaPrincipal = {
             data:        dataOT.toLocaleDateString('pt-BR') + diaIndicador,
-            ot:          normalizarTextoPDF(ot.numeroOT || '-'),
+            ot:          normalizarTextoPDF(ot.numeroOT || '-') + (ot.pagamentoIncerto === true ? ' ⚠️ INCERTA' : ''),
+            pagamentoIncerto: ot.pagamentoIncerto === true,
             tipoTrab:    tipoTrabalhoTexto || '-',
             tipoServ:    tipoServicoTexto,
             adicionais:  adicionaisLista.length > 0 ? `Possui ${adicionaisLista.length} adicional(is)` : '',
@@ -3658,7 +3696,8 @@ function gerarPDF(comDesconto = false) {
 
         const linhasAdicionais = adicionaisLista.map(add => ({
             data:        '',
-            ot:          normalizarTextoPDF(ot.numeroOT || '-'),
+            ot:          normalizarTextoPDF(ot.numeroOT || '-') + (ot.pagamentoIncerto === true ? ' ⚠️ INCERTA' : ''),
+            pagamentoIncerto: ot.pagamentoIncerto === true,
             tipoTrab:    'Adicional',
             tipoServ:    add.nome,
             adicionais:  add.valor > 0 ? `Valor do adicional: ${formatarEuroPDF(add.valor)}` : 'Valor do adicional: incluído',
@@ -3742,6 +3781,13 @@ function gerarPDF(comDesconto = false) {
                     data.cell.styles.textColor = [30, 64, 175];
                     data.cell.styles.fontStyle = 'italic';
                 }
+                if (rowMeta?.pagamentoIncerto) {
+                    data.cell.styles.fillColor = [255, 235, 238];
+                    if (data.column.index === 1) {
+                        data.cell.styles.textColor = [183, 28, 28];
+                        data.cell.styles.fontStyle = 'bold';
+                    }
+                }
             }
         });
     } else {
@@ -3749,8 +3795,9 @@ function gerarPDF(comDesconto = false) {
         doc.text('Tabela não suportada neste dispositivo (autoTable indisponível).', 14, yInicioTabela + 4);
     }
     
-    // Resumo
-    const totalValor = otsMes.reduce((sum, ot) => sum + ot.valorServico, 0);
+    // Resumo (pagamento incerto fora de todos os totais)
+    const otsCertas = otsMes.filter(ot => ot.pagamentoIncerto !== true);
+    const totalValor = otsCertas.reduce((sum, ot) => sum + (parseFloat(ot.valorServico) || 0), 0);
     
     // SÁBADOS, DOMINGOS E FESTIVOS TRABALHADOS + PLUS (1x por dia)
     const multiplicadoresPDF = typeof obterMultiplicadores === 'function'
@@ -3762,7 +3809,7 @@ function gerarPDF(comDesconto = false) {
     const diasPremio = resumoDias.dias.map(d => d.dataISO);
     const totalPremiosSaida = (() => {
         const porDia = {};
-        otsMes.forEach(ot => {
+        otsCertas.forEach(ot => {
             const totalDia = (parseFloat(ot.premioSabadoAplicado) || 0) +
                 (parseFloat(ot.premioDomingoAplicado) || 0) +
                 (parseFloat(ot.premioFestivoAplicado) || 0);
@@ -3773,10 +3820,10 @@ function gerarPDF(comDesconto = false) {
     })();
 
     // BÔNUS POR OT FORA DE HORA — soma por OT individual
-    const totalBonusForaHora = otsMes.reduce((sum, ot) => sum + (parseFloat(ot.bonusForaHoraAplicado) || 0), 0);
-    const otsForaHora = otsMes.filter(ot => ot.otForaHora && (parseFloat(ot.bonusForaHoraAplicado) || 0) > 0);
+    const totalBonusForaHora = otsCertas.reduce((sum, ot) => sum + (parseFloat(ot.bonusForaHoraAplicado) || 0), 0);
+    const otsForaHora = otsCertas.filter(ot => ot.otForaHora && (parseFloat(ot.bonusForaHoraAplicado) || 0) > 0);
     
-    const totalPontos = otsMes.reduce((sum, ot) => {
+    const totalPontos = otsCertas.reduce((sum, ot) => {
         const pServ = parseFloat(ot.pontosServico) || 0;
         const pAdd = parseFloat(ot.pontosAdicional) || 0;
         return sum + pServ + pAdd;
@@ -3925,6 +3972,15 @@ function gerarPDF(comDesconto = false) {
     doc.setTextColor(6, 78, 59);
     doc.text(`VALOR A RECEBER LIMPO (LÍQUIDO): € ${valorLiquido.toFixed(2)}`, 18, finalY + 28);
 
+    const otsIncertas = otsMes.filter(ot => ot.pagamentoIncerto === true);
+    if (otsIncertas.length > 0) {
+        const totalIncerto = otsIncertas.reduce((sum, ot) => sum + (parseFloat(ot.valorServico) || 0), 0);
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(183, 28, 28);
+        doc.text(`⚠️ Ordens com pagamento incerto: ${otsIncertas.length} OT(s) - ${formatarEuroPDF(totalIncerto)} (fora do total acima)`, 14, finalY + 42);
+    }
+
     doc.setTextColor(33, 33, 33);
     
     doc.save(`relatorio-ot-${mesAtual}${comDesconto ? '-liquido' : ''}.pdf`);
@@ -3991,7 +4047,8 @@ async function gerarExcel(comDesconto = false) {
 
         return {
             data: dataOT.toLocaleDateString('pt-BR') + diaIndicador,
-            ot: normalizarTextoPDF(ot.numeroOT || '-'),
+            ot: normalizarTextoPDF(ot.numeroOT || '-') + (ot.pagamentoIncerto === true ? ' ⚠️ INCERTA' : ''),
+            pagamentoIncerto: ot.pagamentoIncerto === true,
             tipoTrabalho: normalizarTextoPDF(formatarTipoTrabalho(ot.tipoTrabalho).replace(/[🔧⚙️📦🔌]/g, '').trim()) || '-',
             tipoServico: normalizarTextoPDF(ot.tipologia || ot.tipoServico || '-'),
             adicionais: adicionaisTexto,
@@ -4011,10 +4068,10 @@ async function gerarExcel(comDesconto = false) {
     const hasObs = tableData.some(r => r.observacoes);
     const hasAdic = tableData.some(r => r.adicionais || (parseFloat(r.valorAdicional) || 0) > 0);
 
-    const totalValor = tableData.reduce((sum, row) => sum + (parseFloat(row.valor) || 0), 0);
+    const totalValor = tableData.filter(row => row.pagamentoIncerto !== true).reduce((sum, row) => sum + (parseFloat(row.valor) || 0), 0);
 
     const premiosSaidaPorDia = {};
-    otsMes.forEach(ot => {
+    otsMes.filter(ot => ot.pagamentoIncerto !== true).forEach(ot => {
         const dataISO = getDataISO(ot.data);
         const premioSab = parseFloat(ot.premioSabadoAplicado) || 0;
         const premioDom = parseFloat(ot.premioDomingoAplicado) || 0;
@@ -4047,10 +4104,10 @@ async function gerarExcel(comDesconto = false) {
     const diasPremio = Object.keys(premiosSaidaPorDia).sort();
     const totalPremiosSaida = diasPremio.reduce((sum, d) => sum + (premiosSaidaPorDia[d]?.total || 0), 0);
 
-    const totalBonusForaHora = otsMes.reduce((sum, ot) => sum + (parseFloat(ot.bonusForaHoraAplicado) || 0), 0);
-    const otsForaHora = otsMes.filter(ot => ot.otForaHora && (parseFloat(ot.bonusForaHoraAplicado) || 0) > 0);
+    const totalBonusForaHora = otsMes.filter(ot => ot.pagamentoIncerto !== true).reduce((sum, ot) => sum + (parseFloat(ot.bonusForaHoraAplicado) || 0), 0);
+    const otsForaHora = otsMes.filter(ot => ot.pagamentoIncerto !== true && ot.otForaHora && (parseFloat(ot.bonusForaHoraAplicado) || 0) > 0);
 
-    const totalPontos = otsMes.reduce((sum, ot) => {
+    const totalPontos = otsMes.filter(ot => ot.pagamentoIncerto !== true).reduce((sum, ot) => {
         const pServ = parseFloat(ot.pontosServico) || 0;
         const pAdd = parseFloat(ot.pontosAdicional) || 0;
         return sum + pServ + pAdd;
@@ -4081,6 +4138,14 @@ async function gerarExcel(comDesconto = false) {
         resumo.push(
             { Campo: `Desconto (${descPct}%) (€)`, Valor: Number((valorReceber - valorLiquido).toFixed(2)) },
             { Campo: 'Valor Líquido a Receber (€)', Valor: Number(valorLiquido.toFixed(2)) }
+        );
+    }
+
+    const otsIncertasExcel = otsMes.filter(ot => ot.pagamentoIncerto === true);
+    if (otsIncertasExcel.length > 0) {
+        resumo.push(
+            { Campo: '⚠️ OTs pagamento incerto (qtd)', Valor: otsIncertasExcel.length },
+            { Campo: '⚠️ Valor incerto fora do total (€)', Valor: Number(otsIncertasExcel.reduce((sum, ot) => sum + (parseFloat(ot.valorServico) || 0), 0).toFixed(2)) }
         );
     }
 
