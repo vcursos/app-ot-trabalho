@@ -988,8 +988,18 @@
       startY: 22,
       head: [['Data do print', 'Data na ordem', 'Nº OT', 'Tipo', 'Equipamentos (serial)', 'Materiais instalados']],
       body: linhas.map(function (r) {
-        return [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais];
+        return [r.dataPrint, r.dataOrdem, r.ot + (r.pagamentoIncerto ? ' ⚠️ INCERTA' : ''), r.tipo, r.equipamentos, r.materiais];
       }),
+      didParseCell: function (data) {
+        var r = linhas[data.row.index];
+        if (r && r.pagamentoIncerto && data.section === 'body') {
+          data.cell.styles.fillColor = [255, 235, 238];
+          if (data.column.index === 2) {
+            data.cell.styles.textColor = [183, 28, 28];
+            data.cell.styles.fontStyle = 'bold';
+          }
+        }
+      },
       styles: { fontSize: 9, cellPadding: 3 },
       headStyles: { fillColor: [249, 115, 22] }
     });
@@ -1016,6 +1026,20 @@
         headStyles: { fillColor: [79, 70, 229] }
       });
     }
+    var incertas = linhas.filter(function (r) { return r.pagamentoIncerto; });
+    if (incertas.length) {
+      var moedaInc = localStorage.getItem('appMoeda') || '€';
+      var totalInc = incertas.reduce(function (soma, r) {
+        return soma + (r.ordem ? (parseFloat(r.ordem.valorServico) || 0) : 0);
+      }, 0);
+      var yInc = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 22) + 10;
+      if (yInc > 190) { doc.addPage('landscape'); yInc = 16; }
+      doc.setFontSize(11);
+      doc.setTextColor(183, 28, 28);
+      doc.text('⚠️ Ordens com pagamento incerto: ' + incertas.length + ' OT(s) - ' +
+        moedaInc + ' ' + totalInc.toFixed(2).replace('.', ',') + ' (já incluído nos totais)', 14, yInc);
+      doc.setTextColor(33, 33, 33);
+    }
     doc.save('controle-ots-fechadas.pdf');
   }
 
@@ -1024,7 +1048,7 @@
     if (!linhas.length) return estado('relEstadoGuardar', 'Ainda não há OTs lidas para gerar o Excel.', true);
     if (!window.XLSX) return estado('relEstadoGuardar', 'Gerador de Excel ainda a carregar, tenta de novo.', true);
     var dados = [['Data do print', 'Data na ordem', 'Nº OT', 'Tipo', 'Equipamentos (serial)', 'Materiais instalados']]
-      .concat(linhas.map(function (r) { return [r.dataPrint, r.dataOrdem, r.ot, r.tipo, r.equipamentos, r.materiais]; }));
+      .concat(linhas.map(function (r) { return [r.dataPrint, r.dataOrdem, r.ot + (r.pagamentoIncerto ? ' ⚠️ INCERTA' : ''), r.tipo, r.equipamentos, r.materiais]; }));
     var ws = window.XLSX.utils.aoa_to_sheet(dados);
     ws['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 20 }, { wch: 14 }, { wch: 34 }, { wch: 40 }];
     var wb = window.XLSX.utils.book_new();

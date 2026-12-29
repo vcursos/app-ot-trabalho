@@ -193,7 +193,8 @@
       if (!porOT[chave]) {
         porOT[chave] = {
           dataPrint: '', dataOrdem: '', ot: String(ot || ''), tipo: '',
-          equipamentosLista: [], materiaisLista: [], equipamentosCategorias: {}, ordem: null
+          equipamentosLista: [], materiaisLista: [], equipamentosCategorias: {}, ordem: null,
+          pagamentoIncerto: false
         };
         ordemChaves.push(chave);
       }
@@ -206,6 +207,7 @@
       if (r.dataPrint) linha.dataPrint = dataBR(r.dataPrint);
       if (r.dataOrdem) linha.dataOrdem = dataBR(r.dataOrdem);
       if (r.tipo) linha.tipo = r.tipo;
+      if (r.pagamentoIncerto === true) linha.pagamentoIncerto = true;
       linha.equipamentosLista = unirEquipamentos(linha.equipamentosLista, r.equipamentos);
       linha.materiaisLista = unirMateriais(linha.materiaisLista, r.materiais);
       Object.assign(linha.equipamentosCategorias, r.equipamentosCategorias || {});
@@ -215,6 +217,7 @@
       var linha = porOT[normOT(ot.numeroOT || ot.ot)];
       if (!linha) return;
       linha.ordem = ot;
+      if (ot.pagamentoIncerto === true) linha.pagamentoIncerto = true;
       if (!linha.dataOrdem && ot.data) linha.dataOrdem = dataBR(ot.data);
       if (!linha.tipo) linha.tipo = ot.tipoTrabalho || ot.tipoServico || ot.tipo || '';
       linha.equipamentosLista = unirEquipamentos(
@@ -234,6 +237,7 @@
         equipamentosLista: linha.equipamentosLista,
         materiaisLista: linha.materiaisLista,
         equipamentosCategorias: linha.equipamentosCategorias,
+        pagamentoIncerto: linha.pagamentoIncerto === true,
         ordem: linha.ordem
       };
     });
